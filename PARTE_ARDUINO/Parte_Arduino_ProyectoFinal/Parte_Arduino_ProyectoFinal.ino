@@ -6,20 +6,21 @@ const int pinSeleccion = 3;
 const int led = 13;
 
 // =============================================================== CONSTANTES =================================================================================
-const unsigned long PERIODO = 16; // ms entre cada ciclo
+const unsigned long PERIODO = 16; // ms entre cada ciclo (≈ 60 veces por segundo, igual que draw() en Processing)
 const float VELOCIDAD = 4; // píxeles que avanza el jugador por ciclo
 const float FACTOR_DASH = 15; // el dash mueve 15 veces el paso normal
 const unsigned long ESPERA_DASH = 1000; // ms de recarga del dash
 const int ZONA_MUERTA = 80; // del joystick (centro = 512)
-const float X_MIN = 370, X_MAX = 630; // límites del cuadro blanco X
-const float Y_MIN = 172, Y_MAX = 435; // límites del cuadro blanco Y
+const float X_MIN = 370, X_MAX = 630; // límites del cuadro blanco
+const float Y_MIN = 172, Y_MAX = 435;
 const int N_PERSONAJES = 4; // opciones del menú
 const unsigned long DURACION_LED = 200; // ms que dura encendido el LED al perder vida
 
 // Modos: los cambia Processing con un caracter
-const byte INTRO = 0;   // 'I' (por defecto)
-const byte MENU = 1;    // 'M'
-const byte JUEGO = 2;   // 'G'
+const byte INTRO = 0; // 'I' (por defecto)
+const byte MENU = 1; // 'M'
+const byte JUEGO = 2; // 'G'
+const byte FIN = 3; // 'F' (pantalla de derrota)
 byte modo = INTRO;
 
 // =============================================================== ESTADO =====================================================================================
@@ -43,6 +44,9 @@ int anteriorDireccion = 1;
 int seleccion = 0; // personaje elegido (0 a N_PERSONAJES-1)
 int estadoMenuJoystick = 0; // para mover una sola vez hasta que el joystick vuelva al centro
 
+// Pantalla de derrota
+int opcionFin = 0; // 0 = REINICIAR, 1 = MENÚ DE PERSONAJES
+
 // Botón de selección
 bool seleccionAnterior = false;
 int seleccionEvento = 0; // 1 durante un solo envío cuando se presionó
@@ -59,7 +63,7 @@ void setup()
   pinMode(pinSeleccion, INPUT_PULLUP);
   pinMode(led, OUTPUT);
 
-  Serial.begin(115200);   // tiene que ser igual en Processing
+  Serial.begin(115200); // tiene que ser igual en Processing
 }
 
 // =============================================================== LOOP =======================================================================================
@@ -95,6 +99,12 @@ void loop()
     {
       calcularDireccion(joyX, joyY);
       moverJugador(dash, ahora);
+    }
+    else if (modo == FIN)
+    {
+      // el jugador queda congelado: no se mueve ni hace dash
+      caminando = false;
+      actualizarFin(joyY);
     }
 
     // -------- DASH: cuánto lleva cargado (0 a ESPERA_DASH) --------
@@ -209,8 +219,21 @@ void actualizarMenu(int joyX)
   estadoMenuJoystick = direccion;
 }
 
+// ------ ELEGIR OPCION EN LA PANTALLA DE DERROTA ------
+void actualizarFin(int joyY)
+{
+  if (joyY < 300) // joystick hacia arriba
+  {
+    opcionFin = 0; // REINICIAR
+  }
+  else if (joyY > 700) // joystick hacia abajo
+  {
+    opcionFin = 1; // MENÚ DE PERSONAJES
+  }
+}
+
 // ------ ENVIAR DATOS A PROCESSING ------
-// Formato: x,y,direccion,caminando,dashEvento,dashCarga,anteriorX,anteriorY,anteriorDireccion,seleccion,seleccionEvento
+// Formato: x,y,direccion,caminando,dashEvento,dashCarga,anteriorX,anteriorY,anteriorDireccion,seleccion,seleccionEvento,opcionFin
 void enviarDatos(int dashCarga)
 {
   Serial.print((int)(x + 0.5));
@@ -233,7 +256,9 @@ void enviarDatos(int dashCarga)
   Serial.print(",");
   Serial.print(seleccion);
   Serial.print(",");
-  Serial.println(seleccionEvento);
+  Serial.print(seleccionEvento);
+  Serial.print(",");
+  Serial.println(opcionFin);
 }
 
 // ------ RECIBIR ORDENES DE PROCESSING ------
@@ -249,16 +274,22 @@ void leerSerial()
       ledEncendido = true;
       inicioLED = millis();
     }
-    else if (dato == 'I')     // intro
+    else if (dato == 'I') // intro
     {
       modo = INTRO;
     }
-    else if (dato == 'M')     // menú
+    else if (dato == 'M') // menú
     {
       modo = MENU;
       estadoMenuJoystick = 1; // evita que un joystick ya inclinado mueva la selección apenas entra
     }
-    else if (dato == 'G')     // juego: arranca desde el centro y con el dash cargado
+    else if (dato == 'F') // derrota: se congela todo y arranca en REINICIAR
+    {
+      modo = FIN;
+      opcionFin = 0;
+      caminando = false;
+    }
+    else if (dato == 'G') // juego: arranca desde el centro y con el dash cargado
     {
       modo = JUEGO;
       x = 500;

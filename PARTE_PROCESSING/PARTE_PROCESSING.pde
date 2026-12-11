@@ -117,6 +117,13 @@ String[] nombresPersonajes = {"Gatito", "Among Us", "Patito", "Homero"};
 int seleccion = 0;        // personaje elegido (0 a 3). Lo calcula Arduino
 float separacion = 240;   // distancia horizontal entre un personaje y el siguiente
 
+// =============== PANTALLA DE DERROTA ==================
+boolean enFin = false;     // true cuando la vida llegó a 0: el juego queda congelado
+PImage fondoFin;           // captura del último frame del juego
+int inicioFin = 0;         // millis() en que se perdió (para no aceptar el botón enseguida)
+int esperaBotonFin = 600;  // ms en los que se ignora el botón apenas se pierde
+int opcionFin = 0;         // 0 = REINICIAR, 1 = MENÚ DE PERSONAJES. Lo calcula Arduino
+
 // =============== COMUNICACION ARDUINO =================
 Serial puerto;
 
@@ -222,6 +229,13 @@ void draw()
     return;
   }
 
+  // -------- DERROTA (el juego queda congelado) ---------
+  if (enFin)
+  {
+    dibujarPantallaFin();
+    return;
+  }
+
   // -------- JUEGO --------
   background(0);
 
@@ -238,6 +252,15 @@ void draw()
 
   dibujarCuadroBlanco();
   dibujarBarraDash();
+
+  // ---- SI SE QUEDÓ SIN VIDAS: se saca una captura del frame y se congela todo ----
+  if (jugador.vida <= 0)
+  {
+    fondoFin = get();    // guarda el último frame tal cual se ve
+    enFin = true;
+    inicioFin = millis();
+    puerto.write('F');   // Arduino deja de mover al jugador y pasa a elegir opción
+  }
 }
 
 // =================================================================== FUNCIONES ==================================================================================
@@ -405,9 +428,84 @@ void comenzarJuego()
 {
   personaje = opciones[seleccion];
   enMenu = false;
+  enFin = false;
+  resetearJuego(); // deja todo como al principio
+  puerto.write('G'); // Arduino empieza a calcular el movimiento del juego
+}
+
+// ----- DEJA EL JUEGO DESDE 0 -------
+void resetearJuego()
+{
+  jugador.vida = 10;
   jugador.x = 500; // misma posición inicial que usa Arduino
   jugador.y = 300;
-  puerto.write('G'); // Arduino empieza a calcular el movimiento del juego
+  jugador.direccionMirada = 1;
+  jugador.animFase = 0;
+  jugador.animIntensidad = 0;
+
+  caminando = false;
+  dashPendiente = false;
+  transparencia = 0;
+  dashCarga = esperaDash;
+
+  ataqueActual = -1; // descanso: el primer ataque arranca después de la pausa
+  contador = 0;
+  invulnerableHasta = 0;
+}
+
+// ================= PANTALLA DE DERROTA =================
+void dibujarPantallaFin()
+{
+  image(fondoFin, 0, 0); // el juego congelado como quedó
+
+  pushStyle();
+  noStroke();
+  fill(0, 170); // oscurece un poco el fondo
+  rect(0, 0, width, height);
+
+  textAlign(CENTER, CENTER);
+
+  fill(255, 0, 0);
+  textSize(64);
+  text("¡PERDISTE!", width / 2, 170);
+
+  dibujarOpcionFin("REINICIAR", 300, opcionFin == 0);
+  dibujarOpcionFin("MENÚ DE PERSONAJES", 370, opcionFin == 1);
+
+  fill(150);
+  textSize(16);
+  text("Joystick arriba / abajo: elegir          BOTÓN: aceptar", width / 2, 540);
+  popStyle();
+}
+
+// ------ DIBUJA UNA OPCION: la seleccionada con más intensidad ------
+void dibujarOpcionFin(String texto, float y, boolean seleccionada)
+{
+  textSize(32);
+  if (seleccionada)
+  {
+    fill(255);       // intenso
+  }
+  else
+  {
+    fill(255, 90);   // apagado
+  }
+  text(texto, width / 2, y);
+}
+
+// ------ ACEPTAR OPCION DE LA PANTALLA DE DERROTA ------
+void aceptarOpcionFin()
+{
+  if (opcionFin == 0)
+  {
+    comenzarJuego(); // REINICIAR: mismo personaje, desde 0
+  }
+  else
+  {
+    enFin = false;   // MENÚ DE PERSONAJES
+    enMenu = true;
+    puerto.write('M');
+  }
 }
 
 // ================= FUNCIONES DENTRO DEL JUEGO =================
@@ -821,7 +919,7 @@ void dibujarBarraDash()
 }
 
 // ============== RECIBIR DATOS DE ARDUINO ==============
-// Formato: x,y,direccion,caminando,dashEvento,dashCarga,anteriorX,anteriorY,anteriorDireccion,seleccion,seleccionEvento
+// Formato: x,y,direccion,caminando,dashEvento,dashCarga,anteriorX,anteriorY,anteriorDireccion,seleccion,seleccionEvento,opcionFin
 void serialEvent(Serial p)
 {
   String mensaje = p.readStringUntil('\n');
@@ -831,7 +929,7 @@ void serialEvent(Serial p)
   mensaje = trim(mensaje);
   String[] datos = split(mensaje, ',');
 
-  if (datos.length != 11) return; // paquete incompleto: se ignora
+  if (datos.length != 12) return; // paquete incompleto: se ignora
 
   jugador.x = int(datos[0]);
   jugador.y = int(datos[1]);
@@ -846,6 +944,8 @@ void serialEvent(Serial p)
 
   seleccion = int(datos[9]);
   if (int(datos[10]) == 1) eventoSeleccion = true; // evento: se apretó el botón
+
+  opcionFin = int(datos[11]); // opción marcada en la pantalla de derrota
 }
 
 // ============ BOTON DE SELECCION ============
@@ -864,5 +964,9 @@ void actualizarBotonSeleccion()
   else if (enMenu)
   {
     comenzarJuego();
+  }
+  else if (enFin && millis() - inicioFin > esperaBotonFin) // se ignora el botón un instante para no aceptar sin querer
+  {
+    aceptarOpcionFin();
   }
 }
