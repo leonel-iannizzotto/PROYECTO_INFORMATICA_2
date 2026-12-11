@@ -3,20 +3,15 @@ import processing.serial.*;
 // =============================================================== VARIABLES ======================================================================================
 PImage personaje, rayos, enrique, donpollo, cuchillo, hueso; // Declaracion de tipo imagen
 
-// Estado de las teclas
-boolean derecha = false;
-boolean izquierda = false;
-boolean arriba = false;
-boolean abajo = false;
-boolean dash = false;
+// =============== DATOS QUE LLEGAN DE ARDUINO ===============
+// (Arduino calcula posición, dirección, dash y selección del menú. Acá solo se guardan para dibujar)
+boolean caminando = false;        // si el jugador se está moviendo (para la animación)
+int dashCarga = 1000;             // ms desde el último dash (0 a esperaDash)
+boolean dashPendiente = false;    // true cuando llegó un dash nuevo y falta iniciar la estela
+boolean eventoSeleccion = false;  // true cuando se apretó el botón de selección
 
-// Delay para dash
-long tiempo, tiempoanterior = 0;
-int esperaDash = 1000;
-
-// Movimiento
-float movX = 0; // 1 es derecha y -1 es izquierda
-float movY = 0; // -1 es arriba y 1 es abajo. En este caso los pixeles aumentan hacia abajo en la pantalla
+// Dash (solo para dibujar)
+int esperaDash = 1000; // tiene que coincidir con ESPERA_DASH de Arduino
 
 // Estela que deja el dash
 float anteriorX, anteriorY;
@@ -100,7 +95,7 @@ String[] dialogos = {
   "Aquí solo sobrevive el que sabe esquivar.",
   "Los juegos no acaban hasta que alguien muera.",
   "Cada golpe te quita una vida. Tienes diez.",
-  "Muévete con las flechas y haz dash con ESPACIO.",
+  "Muévete con el joystick y haz dash con el botón.",
   "Que comiencen los juegos... buena suerte."
 };
 
@@ -119,63 +114,38 @@ PImage[] opciones = new PImage[4]; // imágenes de los personajes elegibles
 String[] archivosPersonajes = {"gatito.png", "amongus.png", "patito.png", "homero.png"}; 
 String[] nombresPersonajes = {"Gatito", "Among Us", "Patito", "Homero"};
 
-int seleccion = 0;        // personaje elegido (0 a 3). // al pasar el último vuelve al primero
+int seleccion = 0;        // personaje elegido (0 a 3). Lo calcula Arduino
 float separacion = 240;   // distancia horizontal entre un personaje y el siguiente
 
 // =============== COMUNICACION ARDUINO =================
 Serial puerto;
 
-// Valores recibidos del joystick
-int joyX = 512;
-int joyY = 512;
-
-// Botones recibidos
-boolean botonSeleccion = false;
-boolean seleccionAnterior = false;
-
-// Control de selección en el menú
-int estadoMenuJoystick = 0;
-
-// Control para que el dash se ejecute una sola vez por pulsación
-boolean dashAnterior = false;
-
 // ==================================== CLASE PERSONAJE =============================================
+// Arduino manda la posición y hacia dónde mira. Acá solo se guarda, se anima y se dibuja
 class Jugador 
 {
   int vida = 10;
-  float x = 500; // pocicion inicial
-  float y = 300; // posicion inicial
-  float velocidad = 4; // cambio por ciclo
-  int direccionMirada = 1; // 1 para un lado, -1 para voltear la imagen
+  float x = 500; // posicion (la actualiza Arduino)
+  float y = 300; // posicion (la actualiza Arduino)
+  int direccionMirada = 1; // 1 para un lado, -1 para voltear la imagen (la actualiza Arduino)
 
   // Animación de caminata
   float animFase = 0;       // acumula el "tiempo" de la caminata // se usa como angulo en el seno
   float animIntensidad = 0; // 0 = quieto, 1 = caminando a pleno
-  
-  // -------- FUNCION MOVER PERSONAJE -------------
-  void mover(float mx, float my) 
-  {
-    x += mx * velocidad; // modifica la posicion en x
-    y += my * velocidad; // modifica la posicion en y
 
-    // Mantener al personaje dentro de los bordes del cuadro blanco
-    x = constrain(x, 370, 630); // x no puede ser menor que 370 ni mayor que 630
-    y = constrain(y, 172, 435);
-  }
-
-  // -------- FUNCION ANIMAR PERSONAJE --------------
+  // -------- FUNCION ANIMAR PERSONAJE --------
   void animar(boolean caminando) 
   {
     float objetivo; // quiere llegar a 1 cuando camina o quiere llegar a 0 cuando no camina
-      if (caminando)
-      {
-        objetivo = 1;
-      }
-      else
-      {
-        objetivo = 0;
-      }
-    animIntensidad = lerp(animIntensidad, objetivo, 0.15); // para cambiar entre caminando y no caminando de manera suave. lerp sube de a poco la intensidad hasta el objetivo a una velocidad de 0.15
+    if (caminando)
+    {
+      objetivo = 1;
+    }
+    else
+    {
+      objetivo = 0;
+    }
+    animIntensidad = lerp(animIntensidad, objetivo, 0.15); // cambia suave entre caminando y no caminando
 
     // La fase avanza solo si se mueve
     if (caminando) 
@@ -185,21 +155,20 @@ class Jugador
   }
 
   // -------- FUNCION MOSTRAR PERSONAJE ----------------
-  // lee las de caminar y animar y las usa para darle los efectos 
   void mostrar() 
   {
     // Cálculo de los efectos
-    float rebote   = abs(sin(animFase)) * 6 * animIntensidad; // calcula los pixeles que salta el personaje //abs es valor absoluto (oscila entre 0 y 1) // 6 es la amplitud máxima
-    float balanceo = sin(animFase) * 0.12 * animIntensidad; // calcula cuanto se inclina para los lados
+    float rebote   = abs(sin(animFase)) * 6 * animIntensidad; // pixeles que salta el personaje
+    float balanceo = sin(animFase) * 0.12 * animIntensidad; // cuanto se inclina para los lados
 
-    pushMatrix(); // guarda una copia de la matriz actual // para solo modificar el personaje
-      translate(x, y - rebote); // aplica efecto de rebote en ejeY // mueve el origen a las coordenadas X,Y para luego en image
-      rotate(balanceo); // lo rota un cierto ángulo
+    pushMatrix(); // para solo modificar el personaje
+      translate(x, y - rebote); 
+      rotate(balanceo); 
       scale(direccionMirada, 1); // lo gira dependiendo donde mira
-      imageMode(CENTER); // x e y son el centro de la imagen, no la esquina
-      image(personaje, 0, 0, 60, 60); // origen modificado en translate
-      imageMode(CORNER); // restaura el modo normal
-    popMatrix();// recupera la copia guardada, descarta todos los cambios
+      imageMode(CENTER); 
+      image(personaje, 0, 0, 60, 60); 
+      imageMode(CORNER); 
+    popMatrix();
   }
 }
 Jugador jugador;
@@ -208,11 +177,6 @@ Jugador jugador;
 void setup() 
 {
   size(1000, 600); // tamaño pantalla
-  
-  // -------- COMUNICACION SERIAL -------
-  println(Serial.list()); // muestra los puertos disponibles
-  puerto = new Serial(this, Serial.list()[1], 9600); // SELECCIONAR EL PUERTO CORRECTO
-  puerto.bufferUntil('\n');
 
   // Personajes del menú de selección
   for (int i = 0; i < opciones.length; i++) 
@@ -227,19 +191,23 @@ void setup()
   hueso = loadImage("hueso.png");
   rayos.resize(1000, 600);
 
-  jugador = new Jugador(); // crea a jugador de clase Jugador
+  jugador = new Jugador(); // se crea ANTES de abrir el puerto, porque serialEvent() lo usa
 
   // Arranca la presentación // se reproduce en draw() solo una vez
   inicioIntro = millis();
   inicioLinea = millis();
+
+  // -------- COMUNICACION SERIAL -------
+  println(Serial.list()); // muestra los puertos disponibles
+  puerto = new Serial(this, Serial.list()[1], 115200); // SELECCIONAR EL PUERTO CORRECTO (115200 igual que en Arduino)
+  puerto.bufferUntil('\n');
 }
 
 // =================================================================== DRAW ==================================================================================
 void draw() 
 {
-  
   actualizarBotonSeleccion();
-  
+
   // -------- INTRO --------
   if (enIntro) 
   {
@@ -250,24 +218,20 @@ void draw()
   // -------- MENÚ ---------
   if (enMenu) 
   {
-    actualizarMenuJoystick();
     dibujarMenu();
     return;
   }
 
   // -------- JUEGO --------
   background(0);
-  tiempo = millis();
 
   dibujarRayos(); 
   dibujarCorazones();
-  calcularDireccion();
-  moverJugador(); 
   dibujarEstelaDash();
   actualizarAtaques(); // elige, dibuja y revisa los golpes del ataque actual
 
   // ---- DIBUJAR AL PERSONAJE CON ANIMACIONES ----
-  jugador.animar(movX != 0 || movY != 0); // true si hay alguna flecha presionada
+  jugador.animar(caminando); // caminando viene de Arduino
   if (millis() < invulnerableHasta && (frameCount / 5) % 2 == 0) tint(255, 70); // parpadea mientras se recupera de un golpe
   jugador.mostrar();
   noTint();
@@ -282,9 +246,9 @@ void draw()
 void dibujarIntro() 
 {
   int ahora = millis(); // tiempo para usar en los calculos de tiempo
-  
+
   String texto = dialogos[lineaActual]; // guarda a donde está ubicado
-  
+
   if (!saliendo && ahora - inicioLinea > texto.length() * msPorLetra + pausaDialogo) // mientras no sea saliendo de la presentacion y pasó mas tiempo para cada frase, pasa a la siguiente
   {
     if (lineaActual < dialogos.length - 1) // se fija si hay otro dialogo
@@ -302,7 +266,7 @@ void dibujarIntro()
   boolean hablaPollo = (hablando == 0); // condicion para que sea true
 
   // --- efecto máquina de escribir ---
-  int letras = constrain(int((ahora - inicioLinea) / msPorLetra), 0, texto.length()); //cantidad de letras que va aumentando // constrain limita entre 0 y el largo del texto
+  int letras = constrain(int((ahora - inicioLinea) / msPorLetra), 0, texto.length()); //cantidad de letras que va aumentando
   boolean escribiendo = (letras < texto.length()); // condicion para que sea true
 
   // --- Saltito del personaje al hablar ---
@@ -313,9 +277,9 @@ void dibujarIntro()
   }
 
   pushStyle(); // guarda la configuracion de colores
-  
+
   background(0);
-  
+
   // --- PERSONAJES EN INTRO ---
   if (hablaPollo) 
   {
@@ -356,22 +320,22 @@ void dibujarIntro()
   textAlign(RIGHT, BOTTOM);
   textSize(16);
   fill(150); // gris, para que no distraiga
-  text("SKIP <ESPACIO>", width - 20, height - 15);
+  text("SKIP <BOTÓN>", width - 20, height - 15);
 
   // --- TRANSICION ---
   float transicion = 0;
   if (ahora - inicioIntro < duracionTransicion) // transicion cuando arranca el programa
   {
-    transicion = map(ahora - inicioIntro, 0, duracionTransicion, 255, 0); // valor para la opacidad del caudro negro
+    transicion = map(ahora - inicioIntro, 0, duracionTransicion, 255, 0); // valor para la opacidad del cuadro negro
   }
   if (saliendo) // transicion cuando termina la intro
   {
-    transicion = constrain(map(ahora - inicioSalida, 0, duracionTransicion, 0, 255), 0, 255); // valor para la opacidad del caudro negro
+    transicion = constrain(map(ahora - inicioSalida, 0, duracionTransicion, 0, 255), 0, 255); // valor para la opacidad del cuadro negro
   }
   noStroke();
   fill(0, transicion); // fill(negro, transparencia)
   rect(0, 0, width, height); // cuadro negro que ocupa toda la pantalla
-  
+
   popStyle(); // restaura la configuracion de colores
 
   // saca la intro y mete el menú
@@ -379,6 +343,7 @@ void dibujarIntro()
   {
     enIntro = false;
     enMenu = true; // sigue el menú de selección de personaje
+    puerto.write('M'); // Arduino pasa a mover la selección con el joystick
   }
 }
 
@@ -406,7 +371,7 @@ void dibujarMenu()
   {
     siguiente = 0;           // vuelve al primero
   }
-  
+
   // pasa los datos necesarios a la funcion dibujarPersonaje
   dibujarPersonaje(opciones[anterior], width / 2 - separacion, 210, 100); // izquierda, chico y apagado
   dibujarPersonaje(opciones[siguiente], width / 2 + separacion, 210, 100); // derecha, chico y apagado
@@ -421,7 +386,7 @@ void dibujarMenu()
   // Ayuda en el menú
   fill(200);
   textSize(16);
-  text("Flechas izquierda / derecha: elegir          ENTER: jugar", width / 2, 540);
+  text("Joystick izquierda / derecha: elegir          BOTÓN: jugar", width / 2, 540);
   popStyle();
 }
 
@@ -435,27 +400,14 @@ void dibujarPersonaje(PImage img, float x, float tam, float opacidad)
   noTint();
 }
 
-// ----- MOVER SELECCION EN MENÚ --------
-void moverSeleccion(int dir) 
-{
-  int n = opciones.length;
-  seleccion = seleccion + dir;   // dir vale 1 si va a la derecha o -1 para ir a la izquierda
-
-  if (seleccion < 0)             // se pasó del primero hacia atrás
-  {
-    seleccion = n - 1;           // vuelve al último
-  }
-  if (seleccion >= n)            // se pasó del último hacia adelante
-  {
-    seleccion = 0;               // vuelve al primero
-  }
-}
-
 // ----- COMIENZA EL JUEGO -------
 void comenzarJuego() 
 {
   personaje = opciones[seleccion];
   enMenu = false;
+  jugador.x = 500; // misma posición inicial que usa Arduino
+  jugador.y = 300;
+  puerto.write('G'); // Arduino empieza a calcular el movimiento del juego
 }
 
 // ================= FUNCIONES DENTRO DEL JUEGO =================
@@ -465,8 +417,8 @@ void dibujarRayos()
 {
   if (jugador.vida <= 3) 
   {
-    float opacidadRayos = map(sin(frameCount * 0.20), -1, 1, 100, 255); // frameCount sirve de angulo para sen() // al variar entre -1 y 1 oscila entre 100 y 255 de opacidad // 0.20 es la velocidad
-    tint(255, opacidadRayos); // indica como se dibujan las imagenes hasta noTint
+    float opacidadRayos = map(sin(frameCount * 0.20), -1, 1, 100, 255); // oscila entre 100 y 255 de opacidad
+    tint(255, opacidadRayos); 
       image(rayos, 1, 1);
     noTint();
   }
@@ -483,7 +435,7 @@ void dibujarCorazones()
     float velocidadLatido = 0.025 * (11 - jugador.vida); // mientras menos vida, mas rapido
     float latido = sin(frameCount * velocidadLatido) * 0.2; // usa velocidadLatido como angulo
     float escalaActual = 1.0 + latido; // escala variable de los corazones
-    
+
     // dibujo de cada corazon
     for (int fila = 0; fila < figura.length; fila++) 
     {
@@ -502,64 +454,20 @@ void dibujarCorazones()
   }
 }
 
-// ------ CALCULAR DIRECCION DEL JOYSTICK ------
-void calcularDireccion()
-{
-  // Movimiento horizontal
-  movX = (joyX - 512) / 512.0;
-  // Movimiento vertical
-  movY = (joyY - 512) / 512.0;
-
-  // Zona muerta
-  if (abs(joyX - 512) < 80)
-  {
-    movX = 0;
-  }
-  if (abs(joyY - 512) < 80)
-  {
-    movY = 0;
-  }
-
-  // Direccion hacia donde mira el personaje
-  if (movX > 0)
-  {
-    jugador.direccionMirada = -1;
-  }
-  if (movX < 0)
-  {
-    jugador.direccionMirada = 1;
-  }
-}
-
-// ------ MOVER AL JUGADOR CON DASH ------
-void moverJugador()
-{
-  if (dash && !dashAnterior && tiempo - tiempoanterior >= esperaDash)
-  {
-    // Guarda la posicion y direccion
-    anteriorX = jugador.x;
-    anteriorY = jugador.y;
-    anteriorDireccion = jugador.direccionMirada;
-
-    // Ejecuta el dash
-    jugador.mover(movX * 15, movY * 15);
-    transparencia = 150;
-    tiempoanterior = tiempo;
-  }
-  else
-  {
-    jugador.mover(movX, movY);
-  }
-  dashAnterior = dash;
-}
-
 // ----- DIBUJAR ESTELA DEL DASH -----
 void dibujarEstelaDash() 
 {
+  // Arduino avisó que se hizo un dash: arranca la estela
+  if (dashPendiente)
+  {
+    transparencia = 150;
+    dashPendiente = false;
+  }
+
   if (transparencia > 0) 
   {
     pushMatrix(); // solo modifica la estela hasta popMatrix()
-      translate(anteriorX, anteriorY); // posiciona el centro en las coordenadas anteriores
+      translate(anteriorX, anteriorY); // posicion donde estaba antes del dash (la manda Arduino)
       scale(anteriorDireccion, 1); // lo escala dependiendo la direccion que tenia
         tint(255, transparencia); // se desvanece de a poco
           imageMode(CENTER);
@@ -626,7 +534,7 @@ boolean colisionRect(float rx, float ry, float rw, float rh)
   float rectDer    = rx + rw;
   float rectArriba = ry;
   float rectAbajo  = ry + rh;
-  
+
   // --- Casos donde no se tocan ---
   if (jugadorDer <= rectIzq)      return false; // todo a la izquierda del rectángulo
   if (jugadorIzq >= rectDer)      return false; // todo a la derecha
@@ -662,7 +570,7 @@ void reducirVida()
   if (millis() > invulnerableHasta)
   {
     jugador.vida = jugador.vida - 1;
-    
+
     // Avisar a Arduino que se perdio una vida
     puerto.write("L\n");
     invulnerableHasta = millis() + tiempoRecuperacion;
@@ -697,13 +605,13 @@ void actualizarHuesos()
 
   if (peligroso) tint(255); else tint(90);
 
-  clip(limiteX, limiteY, tamCaja, tamCaja); // para que los huesos solo se vean dentro de la caja (antes de girar: la caja es cuadrada y no cambia)
-  
+  clip(limiteX, limiteY, tamCaja, tamCaja); // para que los huesos solo se vean dentro de la caja
+
   // rotate dibuja todo igual, pero rotado
   pushMatrix();
     translate(limiteX + tamCaja / 2, limiteY + tamCaja / 2); // el origen pasa al centro de la caja
     rotate(anguloHuesos); // 0 = normal, 90° = rotado
-    translate(-(limiteX + tamCaja / 2), -(limiteY + tamCaja / 2)); // se devuelve el origen: lo de abajo se dibuja igual que siempre, ya girado
+    translate(-(limiteX + tamCaja / 2), -(limiteY + tamCaja / 2)); // se devuelve el origen
 
     for (int i = 0; i < numHuesos; i++) 
     {
@@ -717,7 +625,7 @@ void actualizarHuesos()
 
       if (peligroso) 
       {
-        if (colisionHueso(x + ajusteHueso, techo - largoHueso, anchoHueso - 2 * ajusteHueso, largoHueso)) // llama a la funcion que verifica la colision y devuelve el resultado
+        if (colisionHueso(x + ajusteHueso, techo - largoHueso, anchoHueso - 2 * ajusteHueso, largoHueso))
         {
           reducirVida(); 
         }
@@ -765,7 +673,7 @@ void actualizarCruz()
 
   pushMatrix();
     translate(cruzX, cruzY); // el origen pasa al centro de la cruz
-    rotate(anguloCruz); // 0 = cruz (+), 45° = X. Los dos rayos se dibujan igual, solo cambia el giro
+    rotate(anguloCruz); // 0 = cruz (+), 45° = X
 
     if (!disparando) // queda quieta
     {
@@ -784,7 +692,7 @@ void actualizarCruz()
   if (disparando) 
   {
     // los dos rayos: uno con el ángulo de la cruz y el otro girado 90°
-    if (colisionFranja(cruzX, cruzY, anguloCruz, anchoActual)) reducirVida(); // llama a la funcion que verifica la colision y devuelve el resultad
+    if (colisionFranja(cruzX, cruzY, anguloCruz, anchoActual)) reducirVida();
     if (colisionFranja(cruzX, cruzY, anguloCruz + radians(90), anchoActual)) reducirVida();
   }
 
@@ -873,7 +781,7 @@ void actualizarCuchillos()
       {
         if (ladoOla == 0 || ladoOla == 2) // cuchillo vertical: alto = largo
         {
-          if (colisionRect(kx - hitAnchoCuch / 2, ky - hitLargoCuch / 2, hitAnchoCuch, hitLargoCuch)) reducirVida(); // llama a la funcion que verifica la colision y devuelve el resultado
+          if (colisionRect(kx - hitAnchoCuch / 2, ky - hitLargoCuch / 2, hitAnchoCuch, hitLargoCuch)) reducirVida();
         }
         else                              // cuchillo horizontal: se intercambian ancho y largo
         {
@@ -903,10 +811,9 @@ void dibujarCuadroBlanco()
 // -------- BARRA DE DASH (solo aparece mientras se carga) --------
 void dibujarBarraDash() 
 {
-  float cargado = tiempo - tiempoanterior; // ms desde el último dash
-  if (cargado < esperaDash)
+  if (dashCarga < esperaDash) // dashCarga viene de Arduino
   {
-    float anchoBarra = map(cargado, 0, esperaDash, 150, 0); // se achica de 150 a 0 píxeles
+    float anchoBarra = map(dashCarga, 0, esperaDash, 150, 0); // se achica de 150 a 0 píxeles
     stroke(0);
     fill(26, 82, 140); // color azulado
     rect(425, 465, anchoBarra, 5);
@@ -914,65 +821,48 @@ void dibujarBarraDash()
 }
 
 // ============== RECIBIR DATOS DE ARDUINO ==============
+// Formato: x,y,direccion,caminando,dashEvento,dashCarga,anteriorX,anteriorY,anteriorDireccion,seleccion,seleccionEvento
 void serialEvent(Serial p)
 {
   String mensaje = p.readStringUntil('\n');
 
-  if (mensaje != null)
-  {
-    mensaje = trim(mensaje);
-    String[] datos = split(mensaje, ',');
-    if (datos.length == 4)
-    {
-      joyX = int(datos[0]);
-      joyY = int(datos[1]);
-      dash = (int(datos[2]) == 1);
-      botonSeleccion = (int(datos[3]) == 1);
-    }
-  }
+  if (mensaje == null) return;
+
+  mensaje = trim(mensaje);
+  String[] datos = split(mensaje, ',');
+
+  if (datos.length != 11) return; // paquete incompleto: se ignora
+
+  jugador.x = int(datos[0]);
+  jugador.y = int(datos[1]);
+  jugador.direccionMirada = int(datos[2]);
+  caminando = (int(datos[3]) == 1);
+
+  if (int(datos[4]) == 1) dashPendiente = true; // evento: se hizo un dash
+  dashCarga = int(datos[5]);
+  anteriorX = int(datos[6]);
+  anteriorY = int(datos[7]);
+  anteriorDireccion = int(datos[8]);
+
+  seleccion = int(datos[9]);
+  if (int(datos[10]) == 1) eventoSeleccion = true; // evento: se apretó el botón
 }
 
 // ============ BOTON DE SELECCION ============
-
+// Arduino avisa cuando se apretó; acá se decide qué hace según la pantalla
 void actualizarBotonSeleccion()
 {
-  if (botonSeleccion && !seleccionAnterior)
+  if (!eventoSeleccion) return;
+
+  eventoSeleccion = false; // el evento se usa una sola vez
+
+  if (enIntro && !saliendo)
   {
-    if (enIntro && !saliendo)
-    {
-      saliendo = true;
-      inicioSalida = millis();
-    }
-    else if (enMenu)
-    {
-      comenzarJuego();
-    }
+    saliendo = true;
+    inicioSalida = millis();
   }
-
-  seleccionAnterior = botonSeleccion;
-}
-
-
-// ============ MOVIMIENTO EN EL MENU ============
-
-void actualizarMenuJoystick()
-{
-  int direccion = 0;
-
-  if (joyX < 300)
+  else if (enMenu)
   {
-    direccion = -1;
+    comenzarJuego();
   }
-  else if (joyX > 700)
-  {
-    direccion = 1;
-  }
-
-  // Solo cambia una vez hasta que el joystick vuelva al centro
-  if (direccion != 0 && estadoMenuJoystick == 0)
-  {
-    moverSeleccion(direccion);
-  }
-
-  estadoMenuJoystick = direccion;
 }
