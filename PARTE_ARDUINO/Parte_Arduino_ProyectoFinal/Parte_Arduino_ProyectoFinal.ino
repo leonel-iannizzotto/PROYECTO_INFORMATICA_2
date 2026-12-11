@@ -3,18 +3,22 @@ const int pinX = A1;
 const int pinY = A0;
 const int pinDash = 3;
 const int pinSeleccion = 2;
-const int led = 13;
 
 // =============================================================== CONSTANTES =================================================================================
 const unsigned long PERIODO = 16; // ms entre cada ciclo (≈ 60 veces por segundo, igual que draw() en Processing)
 const float VELOCIDAD = 4; // píxeles que avanza el jugador por ciclo
 const float FACTOR_DASH = 15; // el dash mueve 15 veces el paso normal
-const unsigned long ESPERA_DASH = 1000;// ms de recarga del dash
+const unsigned long ESPERA_DASH = 1000; // ms de recarga del dash
 const int ZONA_MUERTA = 80; // del joystick (centro = 512)
 const float X_MIN = 370, X_MAX = 630; // límites del cuadro blanco
 const float Y_MIN = 172, Y_MAX = 435;
 const int N_PERSONAJES = 4; // opciones del menú
-const unsigned long DURACION_LED = 200; // ms que dura encendido el LED al perder vida
+
+// LEDs (4 LEDs, cada uno con su resistencia a GND)
+const byte N_LEDS = 4;
+const byte pinesLed[N_LEDS] = {4, 5, 6, 7};
+const unsigned long TIEMPO_RECUPERACION = 1500; // ms de parpadeo tras un golpe (igual que tiempoRecuperacion en Processing)
+const unsigned long PERIODO_PARPADEO = 100; // ms encendido / ms apagado al parpadear
 
 // Modos: los cambia Processing con un caracter
 const byte INTRO = 0; // 'I' (por defecto)
@@ -22,6 +26,7 @@ const byte MENU = 1; // 'M'
 const byte JUEGO = 2; // 'G'
 const byte FIN = 3; // 'F' (ranking y opciones de la derrota)
 const byte NOMBRE = 4; // 'N' (ingreso del nombre al perder)
+const byte PAUSA = 5; // 'P' (pausa) y 'R' (reanudar)
 byte modo = INTRO;
 
 // =============================================================== ESTADO =====================================================================================
@@ -66,15 +71,25 @@ int seleccionEvento = 0; // 1 durante un solo envío cuando se presionó
 
 // Temporizadores
 unsigned long ultimoCiclo = 0;
-unsigned long inicioLED = 0;
-bool ledEncendido = false;
+unsigned long inicioPausa = 0;
+
+// Efectos de luces
+const byte EFECTO_NINGUNO = 0;
+const byte EFECTO_GOLPE = 1; // parpadean los 4 LEDs mientras el jugador se recupera
+const byte EFECTO_DERROTA = 2; // juego de luces al perder
+byte efectoLed = EFECTO_NINGUNO;
+unsigned long inicioEfecto = 0;
 
 // =============================================================== SETUP ======================================================================================
 void setup()
 {
   pinMode(pinDash, INPUT_PULLUP);
   pinMode(pinSeleccion, INPUT_PULLUP);
-  pinMode(led, OUTPUT);
+  for (int i = 0; i < N_LEDS; i++)
+  {
+    pinMode(pinesLed[i], OUTPUT);
+    digitalWrite(pinesLed[i], LOW);
+  }
 
   Serial.begin(115200); // tiene que ser igual en Processing
 }
@@ -140,14 +155,14 @@ void loop()
     seleccionEvento = 0;
   }
 
-  actualizarLED();
+  actualizarLeds();
 }
 
 // =============================================================== FUNCIONES ==================================================================================
 
 // ------ CALCULAR DIRECCION DEL JOYSTICK ------
 void calcularDireccion(int joyX, int joyY)
-{ 
+{
   movX = -((joyX - 512) / 512.0);
   movY = (joyY - 512) / 512.0;
 
@@ -316,13 +331,13 @@ void actualizarNombre(int joyX, int joyY, unsigned long ahora)
 // ------ ELEGIR OPCION EN LA PANTALLA DE DERROTA ------
 void actualizarFin(int joyY)
 {
-  if (joyY < 300) // joystick hacia arriba
+  if (joyY < 300)          // joystick hacia arriba
   {
-    opcionFin = 0; // REINICIAR
+    opcionFin = 0;         // REINICIAR
   }
-  else if (joyY > 700) // joystick hacia abajo
+  else if (joyY > 700)     // joystick hacia abajo
   {
-    opcionFin = 1; // MENÚ DE PERSONAJES
+    opcionFin = 1;         // MENÚ DE PERSONAJES
   }
 }
 
@@ -368,11 +383,30 @@ void leerSerial()
   {
     char dato = Serial.read();
 
-    if (dato == 'L') // se perdió una vida
+    if (dato == 'L') // se perdió una vida: parpadean los LEDs mientras se recupera
     {
-      digitalWrite(led, HIGH);
-      ledEncendido = true;
-      inicioLED = millis();
+      iniciarEfecto(EFECTO_GOLPE);
+    }
+    else if (dato == 'P') // pausa
+    {
+      if (modo == JUEGO)
+      {
+        modo = PAUSA;
+        inicioPausa = millis();
+        ponerLeds(false);
+      }
+    }
+    else if (dato == 'R') // reanudar: se corren los relojes lo que duró la pausa
+    {
+      if (modo == PAUSA)
+      {
+        unsigned long duracion = millis() - inicioPausa;
+        modo = JUEGO;
+        inicioPartida += duracion; // los puntos no cuentan la pausa
+        tiempoDash += duracion; // la recarga del dash tampoco
+        inicioEfecto += duracion; // ni el parpadeo de recuperación
+        dashAnterior = !digitalRead(pinDash); // si el botón sigue apretado, no hace dash
+      }
     }
     else if (dato == 'I') // intro
     {
@@ -381,11 +415,13 @@ void leerSerial()
     else if (dato == 'M') // menú
     {
       modo = MENU;
+      apagarEfecto();
       estadoMenuJoystick = 1; // evita que un joystick ya inclinado mueva la selección apenas entra
     }
     else if (dato == 'N') // perdió: se escribe el nombre
     {
       modo = NOMBRE;
+      iniciarEfecto(EFECTO_DERROTA); // juego de luces al perder
       strcpy(nombre, "AAA");
       posicionNombre = 0;
       esperarCentro = true;
@@ -400,6 +436,7 @@ void leerSerial()
     else if (dato == 'G') // juego: arranca desde el centro y con el dash cargado
     {
       modo = JUEGO;
+      apagarEfecto();
       x = 500;
       y = 300;
       direccionMirada = 1;
@@ -415,12 +452,72 @@ void leerSerial()
   }
 }
 
-// ------ APAGAR LED DESPUES DE 200 ms ------
-void actualizarLED()
+// ============================== LUCES ==============================
+
+// ------ PRENDER O APAGAR LOS 4 LEDS ------
+void ponerLeds(bool encendido)
 {
-  if (ledEncendido && millis() - inicioLED >= DURACION_LED)
+  for (int i = 0; i < N_LEDS; i++)
   {
-    digitalWrite(led, LOW);
-    ledEncendido = false;
+    digitalWrite(pinesLed[i], encendido ? HIGH : LOW);
+  }
+}
+
+// ------ ARRANCAR UN EFECTO ------
+void iniciarEfecto(byte efecto)
+{
+  efectoLed = efecto;
+  inicioEfecto = millis();
+}
+
+// ------ CORTAR EL EFECTO Y APAGAR TODO ------
+void apagarEfecto()
+{
+  efectoLed = EFECTO_NINGUNO;
+  ponerLeds(false);
+}
+
+// ------ ACTUALIZAR LAS LUCES (se llama en cada vuelta del loop) ------
+void actualizarLeds()
+{
+  if (efectoLed == EFECTO_NINGUNO || modo == PAUSA)
+  {
+    return;
+  }
+
+  unsigned long t = millis() - inicioEfecto;
+
+  if (efectoLed == EFECTO_GOLPE)
+  {
+    if (t >= TIEMPO_RECUPERACION)
+    {
+      apagarEfecto(); // terminó la recuperación: se apagan
+    }
+    else
+    {
+      ponerLeds((t / PERIODO_PARPADEO) % 2 == 0); // los 4 parpadean juntos
+    }
+  }
+  else if (efectoLed == EFECTO_DERROTA)
+  {
+    if (t < 1600)
+    {
+      // un LED que va y viene: 0, 1, 2, 3, 2, 1, 0...
+      const byte recorrido[6] = {0, 1, 2, 3, 2, 1};
+      byte posicion = recorrido[(t / 100) % 6];
+
+      for (int i = 0; i < N_LEDS; i++)
+      {
+        digitalWrite(pinesLed[i], i == posicion ? HIGH : LOW);
+      }
+    }
+    else if (t < 2400)
+    {
+      ponerLeds(((t - 1600) / 100) % 2 == 0); // al final parpadean los 4
+    }
+    else
+    {
+      apagarEfecto();
+    }
   }
 }

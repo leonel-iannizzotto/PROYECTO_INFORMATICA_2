@@ -119,6 +119,12 @@ String[] nombresPersonajes = {"Gatito", "Among Us", "Patito", "Homero"};
 int seleccion = 0;        // personaje elegido (0 a 3). Lo calcula Arduino
 float separacion = 240;   // distancia horizontal entre un personaje y el siguiente
 
+// =============== PAUSA ==================
+boolean pausado = false;   // true mientras el juego está en pausa
+PImage fondoPausa;         // captura del juego al pausar
+int inicioPausa = 0;       // millis() en que se pausó
+int ultimoCambioPausa = 0; // para no pausar y despausar dos veces con un solo toque
+
 // =============== PANTALLA DE DERROTA ==================
 boolean enFin = false;     // true cuando la vida llegó a 0: el juego queda congelado
 PImage fondoFin;           // captura del último frame del juego
@@ -273,6 +279,13 @@ void draw()
   if (enFin)
   {
     dibujarPantallaFin();
+    return;
+  }
+
+  // -------- PAUSA (el juego queda congelado) ---------
+  if (pausado)
+  {
+    dibujarPausa();
     return;
   }
 
@@ -473,6 +486,7 @@ void comenzarJuego()
   enMenu = false;
   enFin = false;
   enNombre = false;
+  pausado = false;
   resetearJuego(); // deja todo como al principio
   puerto.write('G'); // Arduino empieza a calcular el movimiento del juego
 }
@@ -1064,6 +1078,14 @@ void actualizarBotonSeleccion()
   {
     aceptarOpcionFin();
   }
+  else if (pausado && millis() - ultimoCambioPausa > 250) // el mismo botón despausa
+  {
+    reanudarJuego();
+  }
+  else if (juegoActivo() && millis() - ultimoCambioPausa > 250) // durante el juego, el botón pausa
+  {
+    pausarJuego();
+  }
 }
 
 // ============================== CONTADOR DE PUNTOS ==============================
@@ -1292,4 +1314,51 @@ void confirmarNombre()
   enFin = true;
   inicioFin = millis();
   puerto.write('F'); // Arduino pasa a elegir entre REINICIAR y MENÚ
+}
+
+// ============================== PAUSA ==============================
+// true si se está jugando de verdad (no intro, menú, nombre, derrota ni pausa)
+boolean juegoActivo()
+{
+  return !enIntro && !enMenu && !enNombre && !enFin && !pausado;
+}
+
+// ------ PAUSAR: se guarda el frame y se avisa a Arduino ------
+void pausarJuego()
+{
+  fondoPausa = get(); // el juego congelado como está
+  pausado = true;
+  inicioPausa = millis();
+  ultimoCambioPausa = millis();
+  puerto.write('P');  // Arduino deja de calcular movimiento, puntos y luces
+}
+
+// ------ REANUDAR ------
+void reanudarJuego()
+{
+  pausado = false;
+  invulnerableHasta = invulnerableHasta + (millis() - inicioPausa); // la recuperación del golpe no corre durante la pausa
+  ultimoCambioPausa = millis();
+  puerto.write('R');  // Arduino sigue desde donde estaba
+}
+
+// ------ DIBUJAR PANTALLA DE PAUSA ------
+void dibujarPausa()
+{
+  image(fondoPausa, 0, 0);
+
+  pushStyle();
+  noStroke();
+  fill(0, 160); // oscurece el juego
+  rect(0, 0, width, height);
+
+  textAlign(CENTER, CENTER);
+  fill(255);
+  textSize(72);
+  text("PAUSA", width / 2, 270);
+
+  fill(170);
+  textSize(20);
+  text("BOTÓN: continuar", width / 2, 340);
+  popStyle();
 }
