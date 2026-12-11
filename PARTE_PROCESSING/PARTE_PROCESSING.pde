@@ -1,4 +1,5 @@
-import processing.serial.*;
+import processing.serial.Serial;
+import java.io.*; // para escribir y leer el archivo binario del ranking
 
 // =============================================================== VARIABLES ======================================================================================
 PImage personaje, rayos, enrique, donpollo, cuchillo, hueso; // Declaracion de tipo imagen
@@ -9,6 +10,7 @@ boolean caminando = false;        // si el jugador se está moviendo (para la an
 int dashCarga = 1000;             // ms desde el último dash (0 a esperaDash)
 boolean dashPendiente = false;    // true cuando llegó un dash nuevo y falta iniciar la estela
 boolean eventoSeleccion = false;  // true cuando se apretó el botón de selección
+int puntos = 0;                   // segundos sobrevividos (1 segundo = 1 punto). Los cuenta Arduino
 
 // Dash (solo para dibujar)
 int esperaDash = 1000; // tiene que coincidir con ESPERA_DASH de Arduino
@@ -124,6 +126,35 @@ int inicioFin = 0;         // millis() en que se perdió (para no aceptar el bot
 int esperaBotonFin = 600;  // ms en los que se ignora el botón apenas se pierde
 int opcionFin = 0;         // 0 = REINICIAR, 1 = MENÚ DE PERSONAJES. Lo calcula Arduino
 
+// Ingreso de nombre (antes del ranking)
+boolean enNombre = false;  // true mientras se escribe el nombre de 3 letras
+String nombre = "AAA";     // nombre que se está escribiendo. Lo calcula Arduino
+int posicionNombre = 0;    // letra que se está editando (0 a 2). Lo calcula Arduino
+String nombreFinal = "";   // nombre confirmado, el que entra al ranking
+
+// =============== RANKING (LISTA ENLAZADA + ARCHIVO BINARIO) ==================
+class NodoRanking // cada nodo guarda un nombre, un puntaje y apunta al siguiente
+{
+  String nombre;
+  int puntos;
+  NodoRanking siguiente;
+
+  NodoRanking(String n, int p)
+  {
+    nombre = n;
+    puntos = p;
+    siguiente = null;
+  }
+}
+
+NodoRanking ranking = null;      // primer nodo de la lista (el mejor puntaje)
+int totalRanking = 0;            // cantidad de nodos en la lista
+int maxRanking = 5;              // se guardan los 5 mejores
+String archivoRanking = "ranking_nombres.bin";
+int posicionNueva = 0;           // lugar que ocupó la partida recién terminada (0 = no entró)
+int puntosFinal = 0;             // puntos de la partida que se perdió
+int centroFinX = 320;            // centro de la parte izquierda de la pantalla de derrota
+
 // =============== COMUNICACION ARDUINO =================
 Serial puerto;
 
@@ -200,6 +231,8 @@ void setup()
 
   jugador = new Jugador(); // se crea ANTES de abrir el puerto, porque serialEvent() lo usa
 
+  cargarRanking(); // lee el archivo binario y arma la lista
+
   // Arranca la presentación // se reproduce en draw() solo una vez
   inicioIntro = millis();
   inicioLinea = millis();
@@ -229,7 +262,14 @@ void draw()
     return;
   }
 
-  // -------- DERROTA (el juego queda congelado) ---------
+  // -------- INGRESO DE NOMBRE (el juego queda congelado) ---------
+  if (enNombre)
+  {
+    dibujarPantallaNombre();
+    return;
+  }
+
+  // -------- DERROTA: ranking y opciones (el juego queda congelado) ---------
   if (enFin)
   {
     dibujarPantallaFin();
@@ -252,14 +292,17 @@ void draw()
 
   dibujarCuadroBlanco();
   dibujarBarraDash();
+  dibujarContador(); // va AL FINAL para que ningún efecto lo tape
 
   // ---- SI SE QUEDÓ SIN VIDAS: se saca una captura del frame y se congela todo ----
   if (jugador.vida <= 0)
   {
-    fondoFin = get();    // guarda el último frame tal cual se ve
-    enFin = true;
+    puntosFinal = puntos;   // puntos de esta partida (todavía no entra al ranking: falta el nombre)
+
+    fondoFin = get();       // guarda el último frame tal cual se ve
+    enNombre = true;        // primero se pide el nombre
     inicioFin = millis();
-    puerto.write('F');   // Arduino deja de mover al jugador y pasa a elegir opción
+    puerto.write('N');      // Arduino deja de mover al jugador y pasa a editar el nombre
   }
 }
 
@@ -429,6 +472,7 @@ void comenzarJuego()
   personaje = opciones[seleccion];
   enMenu = false;
   enFin = false;
+  enNombre = false;
   resetearJuego(); // deja todo como al principio
   puerto.write('G'); // Arduino empieza a calcular el movimiento del juego
 }
@@ -442,6 +486,9 @@ void resetearJuego()
   jugador.direccionMirada = 1;
   jugador.animFase = 0;
   jugador.animIntensidad = 0;
+
+  puntos = 0;
+  posicionNueva = 0;
 
   caminando = false;
   dashPendiente = false;
@@ -465,17 +512,58 @@ void dibujarPantallaFin()
 
   textAlign(CENTER, CENTER);
 
-  fill(255, 0, 0);
-  textSize(64);
-  text("¡PERDISTE!", width / 2, 170);
+  // --- parte izquierda: mensaje, puntos y opciones ---
+  fill(255);
+  textSize(38);
+  text(nombreFinal + ": " + puntosFinal + " puntos", centroFinX, 190);
 
-  dibujarOpcionFin("REINICIAR", 300, opcionFin == 0);
-  dibujarOpcionFin("MENÚ DE PERSONAJES", 370, opcionFin == 1);
+  dibujarOpcionFin("REINICIAR", 320, opcionFin == 0);
+  dibujarOpcionFin("MENÚ DE PERSONAJES", 385, opcionFin == 1);
 
   fill(150);
   textSize(16);
-  text("Joystick arriba / abajo: elegir          BOTÓN: aceptar", width / 2, 540);
+  text("Joystick arriba / abajo: elegir          BOTÓN: aceptar", centroFinX, 540);
+
+  // --- parte derecha: ranking ---
+  stroke(100);
+  line(640, 110, 640, 500); // separador
+  noStroke();
+  dibujarRanking();
   popStyle();
+}
+
+// ------ DIBUJA EL RANKING (recorre la lista enlazada) ------
+void dibujarRanking()
+{
+  textAlign(CENTER, CENTER);
+  fill(255);
+  textSize(32);
+  text("MEJORES PUNTAJES", 810, 150);
+
+  textAlign(LEFT, CENTER);
+  textSize(28);
+
+  NodoRanking actual = ranking;
+  int posicion = 1;
+
+  while (actual != null)
+  {
+    if (posicion == posicionNueva)
+    {
+      fill(255, 200, 0); // el puntaje de esta partida se resalta en amarillo
+    }
+    else
+    {
+      fill(255);
+    }
+    float yFila = 220 + (posicion - 1) * 50;
+    text(posicion + ")", 675, yFila);
+    text(actual.nombre, 730, yFila);
+    text(actual.puntos + " puntos", 820, yFila);
+
+    actual = actual.siguiente;
+    posicion++;
+  }
 }
 
 // ------ DIBUJA UNA OPCION: la seleccionada con más intensidad ------
@@ -490,7 +578,7 @@ void dibujarOpcionFin(String texto, float y, boolean seleccionada)
   {
     fill(255, 90);   // apagado
   }
-  text(texto, width / 2, y);
+  text(texto, centroFinX, y);
 }
 
 // ------ ACEPTAR OPCION DE LA PANTALLA DE DERROTA ------
@@ -919,7 +1007,7 @@ void dibujarBarraDash()
 }
 
 // ============== RECIBIR DATOS DE ARDUINO ==============
-// Formato: x,y,direccion,caminando,dashEvento,dashCarga,anteriorX,anteriorY,anteriorDireccion,seleccion,seleccionEvento,opcionFin
+// Formato: x,y,direccion,caminando,dashEvento,dashCarga,anteriorX,anteriorY,anteriorDireccion,seleccion,seleccionEvento,opcionFin,puntos,nombre,posicionNombre
 void serialEvent(Serial p)
 {
   String mensaje = p.readStringUntil('\n');
@@ -929,7 +1017,7 @@ void serialEvent(Serial p)
   mensaje = trim(mensaje);
   String[] datos = split(mensaje, ',');
 
-  if (datos.length != 12) return; // paquete incompleto: se ignora
+  if (datos.length != 15) return; // paquete incompleto: se ignora
 
   jugador.x = int(datos[0]);
   jugador.y = int(datos[1]);
@@ -946,6 +1034,9 @@ void serialEvent(Serial p)
   if (int(datos[10]) == 1) eventoSeleccion = true; // evento: se apretó el botón
 
   opcionFin = int(datos[11]); // opción marcada en la pantalla de derrota
+  puntos = int(datos[12]);    // segundos sobrevividos
+  nombre = datos[13];         // nombre de 3 letras que se está escribiendo
+  posicionNombre = int(datos[14]);
 }
 
 // ============ BOTON DE SELECCION ============
@@ -965,8 +1056,240 @@ void actualizarBotonSeleccion()
   {
     comenzarJuego();
   }
+  else if (enNombre && millis() - inicioFin > esperaBotonFin) // se ignora el botón un instante para no confirmar sin querer
+  {
+    confirmarNombre();
+  }
   else if (enFin && millis() - inicioFin > esperaBotonFin) // se ignora el botón un instante para no aceptar sin querer
   {
     aceptarOpcionFin();
   }
+}
+
+// ============================== CONTADOR DE PUNTOS ==============================
+// 1 segundo sobrevivido = 1 punto. Arduino cuenta, acá solo se dibuja
+void dibujarContador()
+{
+  pushStyle();
+  stroke(255);
+  fill(0, 180);                    // fondo oscuro para que se lea aunque pase un rayo blanco por detrás
+  rect(width / 2 - 80, 8, 160, 34, 8);
+
+  noStroke();
+  fill(255);
+  textAlign(CENTER, CENTER);
+  textSize(22);
+  text("PUNTOS: " + puntos, width / 2, 25);
+  popStyle();
+}
+
+// ============================== RANKING: LISTA ENLAZADA ==============================
+
+// --------- INSERTAR EN EL RANKING (ordenado de mayor a menor) ---------
+// Devuelve el lugar que ocupó (1 a 5) o 0 si no entró entre los 5 mejores
+int insertarRanking(String nom, int p)
+{
+  NodoRanking nuevo = new NodoRanking(nom, p);
+  int posicion = 1;
+
+  // caso 1: la lista está vacía o el nuevo es el mejor: va primero
+  if (ranking == null || p > ranking.puntos)
+  {
+    nuevo.siguiente = ranking;
+    ranking = nuevo;
+  }
+  // caso 2: se busca el lugar de inserción
+  else
+  {
+    NodoRanking anterior = ranking;
+    NodoRanking actual = ranking.siguiente;
+    posicion = 2;
+
+    while (actual != null && actual.puntos >= p) // con empate queda después del que ya estaba
+    {
+      anterior = actual;
+      actual = actual.siguiente;
+      posicion++;
+    }
+
+    nuevo.siguiente = actual;
+    anterior.siguiente = nuevo;
+  }
+
+  totalRanking++;
+
+  if (totalRanking > maxRanking) // si hay más de 5, se borra el último
+  {
+    eliminarUltimoRanking();
+  }
+
+  if (posicion > maxRanking) // quedó último y fue el que se borró
+  {
+    posicion = 0;
+  }
+  return posicion;
+}
+
+// --------- ELIMINAR EL ULTIMO NODO ---------
+void eliminarUltimoRanking()
+{
+  if (ranking == null) // lista vacía
+  {
+    return;
+  }
+
+  if (ranking.siguiente == null) // un solo nodo
+  {
+    ranking = null;
+    totalRanking--;
+    return;
+  }
+
+  NodoRanking anterior = ranking;
+  NodoRanking actual = ranking.siguiente;
+
+  while (actual.siguiente != null) // avanza hasta el último
+  {
+    anterior = actual;
+    actual = actual.siguiente;
+  }
+
+  anterior.siguiente = null; // se corta la lista (Java libera la memoria solo)
+  totalRanking--;
+}
+
+// ============================== RANKING: ARCHIVO BINARIO ==============================
+
+// --------- GUARDAR: recorre la lista y escribe cada registro (nombre de 3 letras + puntaje int) ---------
+void guardarRanking()
+{
+  try
+  {
+    DataOutputStream archivo = new DataOutputStream(new FileOutputStream(sketchPath(archivoRanking)));
+
+    NodoRanking actual = ranking;
+    while (actual != null)
+    {
+      archivo.writeBytes(actual.nombre); // 3 bytes (una letra por byte)
+      archivo.writeInt(actual.puntos);   // 4 bytes
+      actual = actual.siguiente;
+    }
+
+    archivo.close();
+  }
+  catch (IOException e)
+  {
+    println("Error al guardar el ranking: " + e);
+  }
+}
+
+// --------- CARGAR: lee registro por registro hasta el final del archivo y arma la lista ---------
+void cargarRanking()
+{
+  File f = new File(sketchPath(archivoRanking));
+
+  if (!f.exists()) // primera vez: todavía no hay archivo
+  {
+    return;
+  }
+
+  try
+  {
+    DataInputStream archivo = new DataInputStream(new FileInputStream(f));
+
+    while (archivo.available() >= 7) // mientras quede un registro completo (3 bytes de nombre + 4 del puntaje)
+    {
+      byte[] letras = new byte[3];
+      archivo.readFully(letras);
+      String nom = new String(letras);
+      int p = archivo.readInt();
+      insertarRanking(nom, p);
+    }
+
+    archivo.close();
+  }
+  catch (IOException e)
+  {
+    println("Error al cargar el ranking: " + e);
+  }
+}
+
+// ============================== PANTALLA DE INGRESO DE NOMBRE ==============================
+void dibujarPantallaNombre()
+{
+  image(fondoFin, 0, 0); // el juego congelado como quedó
+
+  pushStyle();
+  noStroke();
+  fill(0, 190); // oscurece el fondo
+  rect(0, 0, width, height);
+
+  textAlign(CENTER, CENTER);
+
+  fill(255, 0, 0);
+  textSize(64);
+  text("¡PERDISTE!", width / 2, 110);
+
+  fill(255);
+  textSize(28);
+  text("Tus puntos: " + puntosFinal, width / 2, 175);
+
+  fill(170);
+  textSize(20);
+  text("Ingresa tu nombre", width / 2, 225);
+
+  // --- las 3 letras ---
+  for (int i = 0; i < 3 && i < nombre.length(); i++)
+  {
+    float xLetra = width / 2 + (i - 1) * 110;
+    String letra = nombre.substring(i, i + 1);
+
+    if (i == posicionNombre) // letra que se está editando: intensa y con flechas
+    {
+      noStroke();
+      fill(0, 255, 255);
+      textSize(96);
+      text(letra, xLetra, 320);
+      triangle(xLetra - 12, 258, xLetra, 244, xLetra + 12, 258); // flecha arriba
+      triangle(xLetra - 12, 387, xLetra, 401, xLetra + 12, 387); // flecha abajo
+    }
+    else // las otras: apagadas y subrayadas
+    {
+      stroke(0, 130, 140);
+      strokeWeight(4);
+      line(xLetra - 35, 375, xLetra + 35, 375);
+      noStroke();
+      fill(0, 130, 140);
+      textSize(96);
+      text(letra, xLetra, 320);
+    }
+  }
+
+  // --- SUBMIT ---
+  noFill();
+  stroke(0, 255, 255);
+  strokeWeight(2);
+  rect(width / 2 - 70, 452, 140, 36);
+  noStroke();
+  fill(0, 255, 255);
+  textSize(20);
+  text("SUBMIT", width / 2, 470);
+
+  fill(150);
+  textSize(16);
+  text("Joystick arriba / abajo: cambiar letra          izquierda / derecha: mover          BOTÓN: SUBMIT", width / 2, 540);
+  popStyle();
+}
+
+// ------ CONFIRMAR NOMBRE: entra al ranking y pasa a la pantalla de ranking ------
+void confirmarNombre()
+{
+  nombreFinal = nombre;
+  posicionNueva = insertarRanking(nombreFinal, puntosFinal); // devuelve el lugar o 0 si no entró
+  guardarRanking();
+
+  enNombre = false;
+  enFin = true;
+  inicioFin = millis();
+  puerto.write('F'); // Arduino pasa a elegir entre REINICIAR y MENÚ
 }

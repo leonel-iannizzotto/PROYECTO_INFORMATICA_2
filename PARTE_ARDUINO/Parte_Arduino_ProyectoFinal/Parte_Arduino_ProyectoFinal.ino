@@ -1,15 +1,15 @@
 // =============================================================== PINES ======================================================================================
-const int pinX = A0;
-const int pinY = A1;
-const int pinDash = 2;
-const int pinSeleccion = 3;
+const int pinX = A1;
+const int pinY = A0;
+const int pinDash = 3;
+const int pinSeleccion = 2;
 const int led = 13;
 
 // =============================================================== CONSTANTES =================================================================================
 const unsigned long PERIODO = 16; // ms entre cada ciclo (≈ 60 veces por segundo, igual que draw() en Processing)
 const float VELOCIDAD = 4; // píxeles que avanza el jugador por ciclo
 const float FACTOR_DASH = 15; // el dash mueve 15 veces el paso normal
-const unsigned long ESPERA_DASH = 1000; // ms de recarga del dash
+const unsigned long ESPERA_DASH = 1000;// ms de recarga del dash
 const int ZONA_MUERTA = 80; // del joystick (centro = 512)
 const float X_MIN = 370, X_MAX = 630; // límites del cuadro blanco
 const float Y_MIN = 172, Y_MAX = 435;
@@ -20,7 +20,8 @@ const unsigned long DURACION_LED = 200; // ms que dura encendido el LED al perde
 const byte INTRO = 0; // 'I' (por defecto)
 const byte MENU = 1; // 'M'
 const byte JUEGO = 2; // 'G'
-const byte FIN = 3; // 'F' (pantalla de derrota)
+const byte FIN = 3; // 'F' (ranking y opciones de la derrota)
+const byte NOMBRE = 4; // 'N' (ingreso del nombre al perder)
 byte modo = INTRO;
 
 // =============================================================== ESTADO =====================================================================================
@@ -46,6 +47,18 @@ int estadoMenuJoystick = 0; // para mover una sola vez hasta que el joystick vue
 
 // Pantalla de derrota
 int opcionFin = 0; // 0 = REINICIAR, 1 = MENÚ DE PERSONAJES
+
+// Ingreso de nombre
+char nombre[4] = "AAA"; // 3 letras + terminador
+int posicionNombre = 0; // letra que se está editando (0 a 2)
+int estadoNombreX = 0; // para mover una sola vez por inclinación
+int estadoNombreY = 0;
+unsigned long proximaRepeticion = 0; // si se mantiene el joystick vertical, la letra sigue cambiando
+bool esperarCentro = false; // al entrar, espera a que el joystick vuelva al centro
+
+// Puntos: 1 segundo sobrevivido = 1 punto
+int puntos = 0;
+unsigned long inicioPartida = 0;
 
 // Botón de selección
 bool seleccionAnterior = false;
@@ -99,6 +112,12 @@ void loop()
     {
       calcularDireccion(joyX, joyY);
       moverJugador(dash, ahora);
+      puntos = (ahora - inicioPartida) / 1000; // segundos que lleva vivo (en FIN queda congelado)
+    }
+    else if (modo == NOMBRE)
+    {
+      caminando = false;
+      actualizarNombre(joyX, joyY, ahora);
     }
     else if (modo == FIN)
     {
@@ -128,8 +147,8 @@ void loop()
 
 // ------ CALCULAR DIRECCION DEL JOYSTICK ------
 void calcularDireccion(int joyX, int joyY)
-{
-  movX = (joyX - 512) / 512.0;
+{ 
+  movX = -((joyX - 512) / 512.0);
   movY = (joyY - 512) / 512.0;
 
   // Zona muerta
@@ -194,11 +213,11 @@ void actualizarMenu(int joyX)
 
   if (joyX < 300)
   {
-    direccion = -1;
+    direccion = 1;
   }
   else if (joyX > 700)
   {
-    direccion = 1;
+    direccion = -1;
   }
 
   // Solo cambia una vez hasta que el joystick vuelva al centro
@@ -219,6 +238,81 @@ void actualizarMenu(int joyX)
   estadoMenuJoystick = direccion;
 }
 
+// ------ CAMBIAR LA LETRA QUE SE ESTA EDITANDO (A-Z, da la vuelta) ------
+void cambiarLetra(int dir)
+{
+  char letra = nombre[posicionNombre] + dir;
+
+  if (letra > 'Z')
+  {
+    letra = 'A';
+  }
+  if (letra < 'A')
+  {
+    letra = 'Z';
+  }
+
+  nombre[posicionNombre] = letra;
+}
+
+// ------ INGRESO DE NOMBRE: vertical cambia la letra, horizontal cambia la posición ------
+void actualizarNombre(int joyX, int joyY, unsigned long ahora)
+{
+  // Dirección horizontal: izquierda = -1, derecha = 1
+  int dirX = 0;
+  if (joyX < 300)
+  {
+    dirX = 1;
+  }
+  else if (joyX > 700)
+  {
+    dirX = -1;
+  }
+
+  // Dirección vertical: arriba = letra siguiente (+1), abajo = letra anterior (-1)
+  int dirY = 0;
+  if (joyY < 300)
+  {
+    dirY = 1;
+  }
+  else if (joyY > 700)
+  {
+    dirY = -1;
+  }
+
+  // Si venía inclinado del juego, no hace nada hasta que vuelva al centro
+  if (esperarCentro)
+  {
+    if (dirX == 0 && dirY == 0)
+    {
+      esperarCentro = false;
+    }
+    estadoNombreX = dirX;
+    estadoNombreY = dirY;
+    return;
+  }
+
+  // Horizontal: una vez por inclinación
+  if (dirX != 0 && estadoNombreX == 0)
+  {
+    posicionNombre = constrain(posicionNombre + dirX, 0, 2);
+  }
+  estadoNombreX = dirX;
+
+  // Vertical: una vez por inclinación, y se repite si se mantiene inclinado
+  if (dirY != 0 && dirY != estadoNombreY)
+  {
+    cambiarLetra(dirY);
+    proximaRepeticion = ahora + 400;
+  }
+  else if (dirY != 0 && ahora >= proximaRepeticion)
+  {
+    cambiarLetra(dirY);
+    proximaRepeticion = ahora + 120;
+  }
+  estadoNombreY = dirY;
+}
+
 // ------ ELEGIR OPCION EN LA PANTALLA DE DERROTA ------
 void actualizarFin(int joyY)
 {
@@ -233,7 +327,7 @@ void actualizarFin(int joyY)
 }
 
 // ------ ENVIAR DATOS A PROCESSING ------
-// Formato: x,y,direccion,caminando,dashEvento,dashCarga,anteriorX,anteriorY,anteriorDireccion,seleccion,seleccionEvento,opcionFin
+// Formato: x,y,direccion,caminando,dashEvento,dashCarga,anteriorX,anteriorY,anteriorDireccion,seleccion,seleccionEvento,opcionFin,puntos,nombre,posicionNombre
 void enviarDatos(int dashCarga)
 {
   Serial.print((int)(x + 0.5));
@@ -258,7 +352,13 @@ void enviarDatos(int dashCarga)
   Serial.print(",");
   Serial.print(seleccionEvento);
   Serial.print(",");
-  Serial.println(opcionFin);
+  Serial.print(opcionFin);
+  Serial.print(",");
+  Serial.print(puntos);
+  Serial.print(",");
+  Serial.print(nombre);
+  Serial.print(",");
+  Serial.println(posicionNombre);
 }
 
 // ------ RECIBIR ORDENES DE PROCESSING ------
@@ -283,6 +383,14 @@ void leerSerial()
       modo = MENU;
       estadoMenuJoystick = 1; // evita que un joystick ya inclinado mueva la selección apenas entra
     }
+    else if (dato == 'N') // perdió: se escribe el nombre
+    {
+      modo = NOMBRE;
+      strcpy(nombre, "AAA");
+      posicionNombre = 0;
+      esperarCentro = true;
+      caminando = false;
+    }
     else if (dato == 'F') // derrota: se congela todo y arranca en REINICIAR
     {
       modo = FIN;
@@ -299,6 +407,8 @@ void leerSerial()
       anteriorX = x;
       anteriorY = y;
       anteriorDireccion = direccionMirada;
+      puntos = 0;
+      inicioPartida = millis();
       dashAnterior = true; // no cuenta la pulsación que ya estaba
       tiempoDash = millis() - ESPERA_DASH;
     }
