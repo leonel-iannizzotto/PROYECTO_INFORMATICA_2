@@ -1,158 +1,157 @@
 // =============================================================== PINES ======================================================================================
-const int pinX = A1;
-const int pinY = A0;
+const int pinX = A1;             // lee los de Y en el joystick
+const int pinY = A0;             // lee los de X en el joystick
 const int pinDash = 3;
 const int pinSeleccion = 2;
-
 // =============================================================== CONSTANTES =================================================================================
-const unsigned long PERIODO = 16; // ms entre cada ciclo (≈ 60 veces por segundo, igual que draw() en Processing)
-const float VELOCIDAD = 4; // píxeles que avanza el jugador por ciclo
-const float FACTOR_DASH = 15; // el dash mueve 15 veces el paso normal
-const unsigned long ESPERA_DASH = 1000; // ms de recarga del dash
-const int ZONA_MUERTA = 80; // del joystick (centro = 512)
-const float X_MIN = 370, X_MAX = 630; // límites del cuadro blanco
-const float Y_MIN = 172, Y_MAX = 435;
-const int N_PERSONAJES = 4; // opciones del menú
+const unsigned long PERIODO = 16;         // ms entre cada ciclo
+const float VELOCIDAD = 4;                // píxeles que avanza el jugador por ciclo
+const float FACTOR_DASH = 15;             // el dash mueve 15 veces el paso normal
+const unsigned long ESPERA_DASH = 1000;   // ms de recarga del dash
+const int ZONA_MUERTA = 80;               // del joystick (centro = 512) // evita pulsos accidentales
+const float X_MIN = 370, X_MAX = 630;     // límites del cuadro blanco en X
+const float Y_MIN = 172, Y_MAX = 435;     // límites del cuadro blanco en Y
+const int N_PERSONAJES = 4;               // opciones del menú
 
-// LEDs (4 LEDs, cada uno con su resistencia a GND)
+// --- LEDs ---
 const byte N_LEDS = 4;
-const byte pinesLed[N_LEDS] = {4, 5, 6, 7};
-const unsigned long TIEMPO_RECUPERACION = 1500; // ms de parpadeo tras un golpe (igual que tiempoRecuperacion en Processing)
-const unsigned long PERIODO_PARPADEO = 100; // ms encendido / ms apagado al parpadear
+const byte pinesLed[N_LEDS] = {4, 5, 6, 7};       // pines de salida del arduino
+const unsigned long TIEMPO_RECUPERACION = 1500;   // ms de parpadeo tras un golpe (igual que tiempoRecuperacion en Processing)
+const unsigned long PERIODO_PARPADEO = 100;       // ms encendido / ms apagado al parpadear
 
-// Modos: los cambia Processing con un caracter
-const byte INTRO = 0; // 'I' (por defecto)
-const byte MENU = 1; // 'M'
-const byte JUEGO = 2; // 'G'
-const byte FIN = 3; // 'F' (ranking y opciones de la derrota)
-const byte NOMBRE = 4; // 'N' (ingreso del nombre al perder)
-const byte PAUSA = 5; // 'P' (pausa) y 'R' (reanudar)
-byte modo = INTRO;
+// --- Modos: son la misma letra que manda Processing ---
+const char INTRO = 'I';    // intro (por defecto)
+const char MENU = 'M';     // menú de personajes
+const char JUEGO = 'J';    // juego
+const char FIN = 'D';      // ranking y opciones de la derrota
+const char NOMBRE = 'N';   // ingreso del nombre al perder
+const char PAUSA = 'P';    // pausa
+char modo = INTRO;
 
-// =============================================================== ESTADO =====================================================================================
-// Jugador
-float x = 500;
-float y = 300;
-int direccionMirada = 1; // 1 o -1 (para voltear la imagen)
-bool caminando = false;
-float movX = 0; // -1 a 1
-float movY = 0;
+// ========================================================== ESTADO DE CADA COSA =========================================================================
+// --- Jugador ---
+boolean caminando = false;
+float x = 500;             // posicion del personaje para dibujar en X (arranca en el centro)
+float y = 300;             // posicion del personaje para dibujar en Y
+int direccionMirada = 1;   // 1 direccion normal y -1 direccion opuesta
+float movX = 0;            // -1 a 1
+float movY = 0;            // -1 a 1
 
-// Dash
-unsigned long tiempoDash = 0; // cuándo fue el último dash
-bool dashAnterior = false; // para que el dash se ejecute una sola vez por pulsación
-int dashEvento = 0; // 1 durante un solo envío cuando se hizo un dash
-float anteriorX = 500; // posición donde estaba antes del dash (para la estela)
-float anteriorY = 300;
-int anteriorDireccion = 1;
+// --- Dash ---
+unsigned long tiempoDash = 0;   // guarda en que tiempo pasó el ultimo dash
+boolean dashAnterior = false;      // para que el dash se ejecute una sola vez por pulsación (si se mantiene apretado no se hace otro)
+int dashEvento = 0;             // avisa a processing que hubo un dash y manda un 1
+float anteriorX = 500;          // posición donde estaba antes del dash en X (para la estela)
+float anteriorY = 300;          // posición donde estaba antes del dash en Y
+int anteriorDireccion = 1;      // para donde miraba en ese momento
 
-// Menú
-int seleccion = 0; // personaje elegido (0 a N_PERSONAJES-1)
-int estadoMenuJoystick = 0; // para mover una sola vez hasta que el joystick vuelva al centro
+// --- Menú ---
+int seleccion = 0;                 // personaje elegido (0 a N_PERSONAJES-1)
+boolean joystickInclinado = false;    // para mover una sola vez hasta que el joystick vuelva al centro
 
-// Pantalla de derrota
-int opcionFin = 0; // 0 = REINICIAR, 1 = MENÚ DE PERSONAJES
+// --- Pantalla de derrota ---
+int opcionFin = 0;                 // 0 = REINICIAR, 1 = MENÚ DE PERSONAJES
 
-// Ingreso de nombre
-char nombre[4] = "AAA"; // 3 letras + terminador
-int posicionNombre = 0; // letra que se está editando (0 a 2)
-int estadoNombreX = 0; // para mover una sola vez por inclinación
-int estadoNombreY = 0;
-unsigned long proximaRepeticion = 0; // si se mantiene el joystick vertical, la letra sigue cambiando
-bool esperarCentro = false; // al entrar, espera a que el joystick vuelva al centro
+// --- Ingreso de nombre ---
+char nombre[4] = "AAA";                     // 3 letras + terminador
+int posicionNombre = 0;                     // letra que se está editando (0 a 2)
+boolean xInclinado = false;                 // para mover una sola vez de posicion
+boolean yInclinado = false;
+unsigned long proximaRepeticion = 0;        // guarda el tiempo a partir de la cual la letra puede empezar a cambiar si se mantiene el joystick (ahora + 400) espera 400 ms presionado
+boolean esperarCentro = false;              // al entrar, espera a que el joystick vuelva al centro
 
-// Puntos: 1 segundo sobrevivido = 1 punto
-int puntos = 0;
-unsigned long inicioPartida = 0;
+// --- Puntos: 1 segundo = 1 punto ---
+int puntos = 0;                        // acumulador de puntos
+unsigned long inicioPartida = 0;       // guarda el momento en que empezó la partida
 
-// Botón de selección
-bool seleccionAnterior = false;
-int seleccionEvento = 0; // 1 durante un solo envío cuando se presionó
+// --- Botón de selección ---
+boolean seleccionAnterior = false;  // evita toques accidentales
+int seleccionEvento = 0;            // variable bandera para enviar a Processing si se apretó el boton de seleccion
 
-// Temporizadores
-unsigned long ultimoCiclo = 0;
-unsigned long inicioPausa = 0;
+// --- Temporizadores ---
+unsigned long ultimoCiclo = 0;      // marca cuando empezó el ultimo ciclo (para calcular el PERIODO)
+unsigned long inicioPausa = 0;      // guarda el tiempo donde se pausó para restar ese tiempo a los puntos y a la recarga del dash y no sean valores erroneos
 
 // Efectos de luces
 const byte EFECTO_NINGUNO = 0;
-const byte EFECTO_GOLPE = 1; // parpadean los 4 LEDs mientras el jugador se recupera
-const byte EFECTO_DERROTA = 2; // juego de luces al perder
+const byte EFECTO_GOLPE = 1;       // parpadean los 4 LEDs mientras el jugador se recupera
+const byte EFECTO_DERROTA = 2;     // juego de luces al perder
 byte efectoLed = EFECTO_NINGUNO;
-unsigned long inicioEfecto = 0;
+unsigned long inicioEfecto = 0;    // guarda el tiempo en que arrancó el efecto
 
 // =============================================================== SETUP ======================================================================================
 void setup()
 {
-  pinMode(pinDash, INPUT_PULLUP);
-  pinMode(pinSeleccion, INPUT_PULLUP);
+  pinMode(pinDash, INPUT_PULLUP);        // pin dash de entrada en pull-up
+  pinMode(pinSeleccion, INPUT_PULLUP);   // pin de seleccion de entrada en pull-up
   for (int i = 0; i < N_LEDS; i++)
   {
-    pinMode(pinesLed[i], OUTPUT);
-    digitalWrite(pinesLed[i], LOW);
+    pinMode(pinesLed[i], OUTPUT);        // pines de leds en salida
+    digitalWrite(pinesLed[i], LOW);      // por defecto en bajo
   }
 
-  Serial.begin(115200); // tiene que ser igual en Processing
+  Serial.begin(115200);                  // velocidad de transmicion en bits por segundos // tiene que ser igual en Processing
 }
 
 // =============================================================== LOOP =======================================================================================
 void loop()
 {
-  leerSerial();
+  leerSerial();                           // lee el modo en el que está processing
 
-  unsigned long ahora = millis();
+  unsigned long ahora = millis(); 
 
-  if (ahora - ultimoCiclo >= PERIODO)
+  if (ahora - ultimoCiclo >= PERIODO)     // ocurre 1 vez cada 16ms (no satura el puerto serial)
   {
-    ultimoCiclo = ahora;
+    ultimoCiclo = ahora;                  // nuevo tiempo
 
     // -------- LEER ENTRADAS --------
-    int joyX = analogRead(pinX);
-    int joyY = analogRead(pinY);
-    bool dash = !digitalRead(pinDash);
-    bool botonSeleccion = !digitalRead(pinSeleccion);
+    int joyX = analogRead(pinX);                          // lectura del eje X físico
+    int joyY = analogRead(pinY);                          // lectura del eje Y físico
+    boolean dash = !digitalRead(pinDash);                 // lectura del boton fisico
+    boolean botonSeleccion = !digitalRead(pinSeleccion);  // lectura de del boton fisico
 
     // -------- BOTON DE SELECCION (evento de una sola vez) --------
     if (botonSeleccion && !seleccionAnterior)
     {
-      seleccionEvento = 1;
+      seleccionEvento = 1;                                // variable bandera para avisar a Processing que se apretó el boton
     }
     seleccionAnterior = botonSeleccion;
 
     // -------- CALCULOS SEGUN EL MODO --------
-    if (modo == MENU)
+    switch (modo)
     {
-      actualizarMenu(joyX);
-    }
-    else if (modo == JUEGO)
-    {
-      calcularDireccion(joyX, joyY);
-      moverJugador(dash, ahora);
-      puntos = (ahora - inicioPartida) / 1000; // segundos que lleva vivo (en FIN queda congelado)
-    }
-    else if (modo == NOMBRE)
-    {
-      caminando = false;
-      actualizarNombre(joyX, joyY, ahora);
-    }
-    else if (modo == FIN)
-    {
-      // el jugador queda congelado: no se mueve ni hace dash
-      caminando = false;
-      actualizarFin(joyY);
+      case MENU:
+        actualizarMenu(joyX);                          // le pasa la lectura del eje X
+        break;
+    
+      case JUEGO:
+        calcularDireccion(joyX, joyY);                 // calcula para despues pasarlo a processing
+        moverJugador(dash, ahora);                     // calcula para despues pasarlo a processing
+        puntos = (ahora - inicioPartida) / 1000;       // segundos que lleva vivo (pasa de milisegundos a segundos)
+        break;
+    
+      case NOMBRE:
+        caminando = false;                             // deja de animar el personaje
+        actualizarNombre(joyX, joyY, ahora);           // pasa ahora para controlar el scroll continuo de las letras en el eje Y
+        break;
+    
+      case FIN:
+        caminando = false;                             // el jugador queda congelado (no se mueve ni hace dash)
+        actualizarFin(joyY);
+        break;
     }
 
-    // -------- DASH: cuánto lleva cargado (0 a ESPERA_DASH) --------
-    unsigned long cargado = ahora - tiempoDash;
-    if (cargado > ESPERA_DASH)
+    // -------- DASH (cuánto lleva cargado) --------
+    unsigned long cargado = ahora - tiempoDash;        // caunto tiempo pasó del ultimo dash
+    if (cargado > ESPERA_DASH)                         // si ya se cargó, lo mantiene en 1000
     {
       cargado = ESPERA_DASH;
     }
 
-    enviarDatos((int)cargado);
-
-    // los eventos se envían una sola vez
-    dashEvento = 0;
-    seleccionEvento = 0;
+    enviarDatos((int)cargado);                         // va enviando el dato para que Processing pueda hacer la barra de dash
+    dashEvento = 0;                                    // reinicia la variable de evento del dash
+   
+    seleccionEvento = 0;                               // reinicia la variable que indica si el boton de selección se presionó 
   }
 
   actualizarLeds();
@@ -160,184 +159,301 @@ void loop()
 
 // =============================================================== FUNCIONES ==================================================================================
 
-// ------ CALCULAR DIRECCION DEL JOYSTICK ------
-void calcularDireccion(int joyX, int joyY)
+// ------ LEER SERIAL ------
+void leerSerial()
 {
-  movX = -((joyX - 512) / 512.0);
-  movY = (joyY - 512) / 512.0;
+  while (Serial.available() > 0)
+  {
+    char dato = Serial.read();
 
-  // Zona muerta
-  if (abs(joyX - 512) < ZONA_MUERTA)
-  {
-    movX = 0;
-  }
-  if (abs(joyY - 512) < ZONA_MUERTA)
-  {
-    movY = 0;
-  }
+    switch (dato)
+    {
+      case 'V':                          // PERDIÓ UNA VIDA
+        iniciarEfecto(EFECTO_GOLPE);
+        break;
+        
+      case 'P':                          // PAUSA
+        if (modo == JUEGO)
+        {
+          modo = PAUSA;
+          inicioPausa = millis();
+        }
+        break;
 
-  // Hacia dónde mira el personaje
-  if (movX > 0)
-  {
-    direccionMirada = -1;
-  }
-  if (movX < 0)
-  {
-    direccionMirada = 1;
-  }
+      case 'R':                          // REANUDAR (se corren los relojes lo que duró la pausa)
+        if (modo == PAUSA)
+        {
+          unsigned long duracion = millis() - inicioPausa;   // calcula la duracion de la pausa
+          modo = JUEGO;
+          inicioPartida = inicioPartida + duracion;         // mueve el punto de partida de los puntos lo que duró la pausa
+          tiempoDash = tiempoDash + duracion;               // mueve el tiempo de partida del dash para despausar en el mismo instante
+        }
+        break;
 
-  caminando = (movX != 0 || movY != 0);
+      case 'I':                          // INTRO
+        modo = INTRO;
+        break;
+
+      case 'M':                          // MENÚ
+        modo = MENU;
+        joystickInclinado = true;   // para evitar que al volver al menú se mueva el personaje
+        break;
+
+      case 'N':                          // DERROTA: se escribe el nombre
+        modo = NOMBRE;
+        iniciarEfecto(EFECTO_DERROTA);     // juego de luces
+        strcpy(nombre, "AAA");             // letras iniciales
+        posicionNombre = 0;                // posicionado en la primer letra
+        esperarCentro = true;              // ignora el movimiento del joystick del juego hasta que vuelva al centro
+        caminando = false;                 // deja de animar al personaje
+        break;
+
+      case 'D':                          // DERROTA: ranking y opciones
+        modo = FIN;
+        opcionFin = 0;        // opciones del menú
+        caminando = false;    // no anima la personaje 
+        break;
+
+      case 'J':                          // JUEGO: establece todos los valores
+        modo = JUEGO;
+        apagarEfecto();                           // apaga cualquier efecto que pueda tener de luces
+        x = 500;                                  // posicion inicial X
+        y = 300;                                  // posicion inicial Y
+        direccionMirada = 1;                      // empieza mirando a la derecha
+        caminando = false;                        // arranca quieto
+        anteriorX = x;                            // datos del dash
+        anteriorY = y;                            // datos del dash
+        anteriorDireccion = direccionMirada;      // datos del dash
+        puntos = 0;                               // puntos a 0
+        inicioPartida = millis();                 // tiempo de millis cuando arrancó
+        dashAnterior = true;                      // si el boton del dash está apretado al inicial, no hace dash
+        tiempoDash = millis() - ESPERA_DASH;      // como si ya estuviera cargado (para no dibujar la barra al inicio)
+        break;
+    }
+  }
 }
 
-// ------ MOVER AL JUGADOR (con límites) ------
-void mover(float mx, float my)
-{
-  x += mx * VELOCIDAD;
-  y += my * VELOCIDAD;
-
-  x = constrain(x, X_MIN, X_MAX);
-  y = constrain(y, Y_MIN, Y_MAX);
-}
-
-// ------ MOVER AL JUGADOR CON DASH ------
-void moverJugador(bool dash, unsigned long ahora)
-{
-  if (dash && !dashAnterior && ahora - tiempoDash >= ESPERA_DASH)
-  {
-    // Guarda la posición y dirección para la estela
-    anteriorX = x;
-    anteriorY = y;
-    anteriorDireccion = direccionMirada;
-
-    // Ejecuta el dash
-    mover(movX * FACTOR_DASH, movY * FACTOR_DASH);
-    tiempoDash = ahora;
-    dashEvento = 1;
-  }
-  else
-  {
-    mover(movX, movY);
-  }
-  dashAnterior = dash;
-}
-
-// ------ MOVER SELECCION EN EL MENU ------
+// ------ ACTUALIZAR MENÚ ------
 void actualizarMenu(int joyX)
 {
   int direccion = 0;
 
-  if (joyX < 300)
+  if (joyX < 300)         // hacia la derecha
   {
     direccion = 1;
   }
-  else if (joyX > 700)
+  else if (joyX > 700)    // hacia la izquierda
   {
     direccion = -1;
   }
 
-  // Solo cambia una vez hasta que el joystick vuelva al centro
-  if (direccion != 0 && estadoMenuJoystick == 0)
+  if (direccion != 0 && !joystickInclinado)     // Solo cambia una vez hasta que el joystick vuelva al centro
   {
-    seleccion = seleccion + direccion;
+    seleccion = seleccion + direccion;          // cambia el numero de personaje
 
-    if (seleccion < 0)
+    if (seleccion < 0)                          // si llegó al limite izquierdo pasa al ultimo
     {
       seleccion = N_PERSONAJES - 1;
     }
-    if (seleccion >= N_PERSONAJES)
+    if (seleccion >= N_PERSONAJES)              // si llegó al limite derecho pasa al primero
     {
       seleccion = 0;
     }
   }
 
-  estadoMenuJoystick = direccion;
+  if (direccion != 0) 
+  {
+    joystickInclinado = true;                   // si hay o hubo movimiento
+  }
+  else
+  {
+    joystickInclinado = false;                  // si no hay o dejó de haber movimiento
+  }
 }
 
-// ------ CAMBIAR LA LETRA QUE SE ESTA EDITANDO (A-Z, da la vuelta) ------
+// ------ CALCULAR DIRECCION DEL JOYSTICK ------
+void calcularDireccion(int joyX, int joyY)
+{
+  movX = -((joyX - 512) / 512.0);           // lo niega porque es 1023 hacia la izquierda y 0 a la derecha (obtienen valores entre -1 y 1 con 0 en el centro)
+  movY = (joyY - 512) / 512.0;              // no lo niega porque es 0 hacia arriba y 1023 para abajo, igual que Processing
+
+  // --- Zona muerta ---
+  if (abs(joyX - 512) < ZONA_MUERTA)        // exluye valores entre 432 y 592 y evita movimientos involuntarios
+  {
+    movX = 0;
+  }
+  if (abs(joyY - 512) < ZONA_MUERTA)        // exluye valores entre 432 y 592 y evita movimientos involuntarios
+  {
+    movY = 0;
+  }
+
+  // --- Hacia dónde mira el personaje ---
+  if (movX > 0)
+  {
+    direccionMirada = 1;
+  }
+  if (movX < 0)
+  {
+    direccionMirada = -1;
+  }
+
+  // --- ver si está caminando para animar ---
+  if (movX != 0 || movY != 0)
+  {
+    caminando = true;
+  }
+  else
+  {
+    caminando = false;
+  }
+}
+
+// ------ MOVER AL JUGADOR CON DASH ------
+void moverJugador(boolean dash, unsigned long ahora)
+{
+  if (dash && !dashAnterior && ahora - tiempoDash >= ESPERA_DASH)
+  {
+    //--- Guarda la posición y dirección para la estela ---
+    anteriorX = x;
+    anteriorY = y;
+    anteriorDireccion = direccionMirada;
+
+    // Ejecuta el dash
+    mover(movX * FACTOR_DASH, movY * FACTOR_DASH);   // pasa los datos a la funcion mover escalado por el factor dash
+    tiempoDash = ahora;
+    dashEvento = 1;                                  // le informa a Processing que se hizo un dash
+  }
+  else
+  {
+    mover(movX, movY);                               // si no hay dash, pasa los datos normal
+  }
+  dashAnterior = dash;
+}
+
+// ------ MOVER AL JUGADOR (con límites) ------
+void mover(float mx, float my)       // se usa mx en vez de movX para no modificar su valor sin escalar
+{
+  x = x + mx * VELOCIDAD;            // nueva posicion para dibujar
+  y = y + my * VELOCIDAD;            // nueva posicion para dibujar
+
+  x = constrain(x, X_MIN, X_MAX);    // mantiene al personaje en los límites del cuadro
+  y = constrain(y, Y_MIN, Y_MAX);    // mantiene al personaje en los límites del cuadro
+}
+
+// ------ ACTUALIZAR NOMBRE ------
+void actualizarNombre(int joyX, int joyY, unsigned long ahora)
+{
+  // --- Dirección horizontal ---
+  int dirX = 0;
+  if (joyX < 300)          // hacia la derecha
+  {
+    dirX = 1;              // mueve una posicion hacia +x
+  }
+  else if (joyX > 700)     // hacia la izquierda
+  {
+    dirX = -1;             // mueve una posicion hacia -x
+  }
+
+  // --- Dirección vertical ---
+  int dirY = 0;
+  if (joyY < 300)          // hacia arriba
+  {
+    dirY = 1;              // suma una letra
+  }
+  else if (joyY > 700)     // hacia abajo
+  {
+    dirY = -1;             // resta una letra
+  }
+
+  // --- Estado de la inclinacion ---
+  if (esperarCentro)                    // si venía inclinado del juego, no hace nada hasta que vuelva al centro
+  {
+    if (dirX == 0 && dirY == 0)         // vuelve al centro
+    {
+      esperarCentro = false;
+    }
+  
+    if (dirX != 0)                      // detecta inclinacion en X
+    {
+      xInclinado = true;
+    }
+    else
+    {
+      xInclinado = false;
+    }
+  
+    if (dirY != 0)                      // detecta inclinacion en Y
+    {
+      yInclinado = true;
+    }
+    else
+    {
+      yInclinado = false;
+    }
+    return;
+  }
+
+  // --- Cambios en la letra---
+  if (dirX != 0 && !xInclinado)                                      // Horizontal: una vez por inclinación
+  {
+    posicionNombre = constrain(posicionNombre + dirX, 0, 2);         // lo mantiene entre 0 y 2
+  }
+  if (dirX != 0)
+  {
+    xInclinado = true;
+  }
+  else
+  {
+    xInclinado = false;
+  }
+  
+  if (dirY != 0 && !yInclinado)                                      // Vertical: una vez por inclinación, y se repite si se mantiene inclinado
+  {
+    cambiarLetra(dirY);
+    proximaRepeticion = ahora + 400;                                 // determina el tiempo donde, si sigue mantenido, empieza a cambiar rápido
+  }
+  else if (dirY != 0 && ahora >= proximaRepeticion)                  // debe pasar primero por la anterior para que pueda pasar por acá
+  {
+    cambiarLetra(dirY);
+    proximaRepeticion = ahora + 120;                                 // determina el próximo tiempo y cambia de letra cada 120ms de forma rápida
+  }
+  if (dirY != 0)
+  {
+    yInclinado = true;
+  }
+  else
+  {
+    yInclinado = false;
+  }
+}
+
+// ------ CAMBIAR LA LETRA ------
 void cambiarLetra(int dir)
 {
-  char letra = nombre[posicionNombre] + dir;
+  char letra = nombre[posicionNombre] + dir;       // a la letra en esa posicion le suma 1 y pasa a la próxima por el código ASCII
 
-  if (letra > 'Z')
+  if (letra > 'Z')                                 // vuelve a la primera
   {
     letra = 'A';
   }
-  if (letra < 'A')
+  if (letra < 'A')                                 // pasa a la última
   {
     letra = 'Z';
   }
 
-  nombre[posicionNombre] = letra;
+  nombre[posicionNombre] = letra;                  // la reemplaza
 }
 
-// ------ INGRESO DE NOMBRE: vertical cambia la letra, horizontal cambia la posición ------
-void actualizarNombre(int joyX, int joyY, unsigned long ahora)
-{
-  // Dirección horizontal: izquierda = -1, derecha = 1
-  int dirX = 0;
-  if (joyX < 300)
-  {
-    dirX = 1;
-  }
-  else if (joyX > 700)
-  {
-    dirX = -1;
-  }
-
-  // Dirección vertical: arriba = letra siguiente (+1), abajo = letra anterior (-1)
-  int dirY = 0;
-  if (joyY < 300)
-  {
-    dirY = 1;
-  }
-  else if (joyY > 700)
-  {
-    dirY = -1;
-  }
-
-  // Si venía inclinado del juego, no hace nada hasta que vuelva al centro
-  if (esperarCentro)
-  {
-    if (dirX == 0 && dirY == 0)
-    {
-      esperarCentro = false;
-    }
-    estadoNombreX = dirX;
-    estadoNombreY = dirY;
-    return;
-  }
-
-  // Horizontal: una vez por inclinación
-  if (dirX != 0 && estadoNombreX == 0)
-  {
-    posicionNombre = constrain(posicionNombre + dirX, 0, 2);
-  }
-  estadoNombreX = dirX;
-
-  // Vertical: una vez por inclinación, y se repite si se mantiene inclinado
-  if (dirY != 0 && dirY != estadoNombreY)
-  {
-    cambiarLetra(dirY);
-    proximaRepeticion = ahora + 400;
-  }
-  else if (dirY != 0 && ahora >= proximaRepeticion)
-  {
-    cambiarLetra(dirY);
-    proximaRepeticion = ahora + 120;
-  }
-  estadoNombreY = dirY;
-}
-
-// ------ ELEGIR OPCION EN LA PANTALLA DE DERROTA ------
+// ------ ACTUALIZAR FIN (elegir una opcion) ------
 void actualizarFin(int joyY)
 {
-  if (joyY < 300)          // joystick hacia arriba
+  if (joyY < 300)          // hacia arriba
   {
-    opcionFin = 0;         // REINICIAR
+    opcionFin = 0;         // se para en REINICIAR
   }
-  else if (joyY > 700)     // joystick hacia abajo
+  else if (joyY > 700)     // hacia abajo
   {
-    opcionFin = 1;         // MENÚ DE PERSONAJES
+    opcionFin = 1;         // se para en MENÚ DE PERSONAJES
   }
 }
 
@@ -345,179 +461,131 @@ void actualizarFin(int joyY)
 // Formato: x,y,direccion,caminando,dashEvento,dashCarga,anteriorX,anteriorY,anteriorDireccion,seleccion,seleccionEvento,opcionFin,puntos,nombre,posicionNombre
 void enviarDatos(int dashCarga)
 {
-  Serial.print((int)(x + 0.5));
+  Serial.print((int) x);               // posicion para dibujar en X
   Serial.print(",");
-  Serial.print((int)(y + 0.5));
+  Serial.print((int) y);                 // posicion para dibujar en Y
   Serial.print(",");
-  Serial.print(direccionMirada);
+  Serial.print(direccionMirada);         // para que lado debe mirar la imagen
   Serial.print(",");
-  Serial.print(caminando ? 1 : 0);
-  Serial.print(",");
-  Serial.print(dashEvento);
-  Serial.print(",");
-  Serial.print(dashCarga);
-  Serial.print(",");
-  Serial.print((int)(anteriorX + 0.5));
-  Serial.print(",");
-  Serial.print((int)(anteriorY + 0.5));
-  Serial.print(",");
-  Serial.print(anteriorDireccion);
-  Serial.print(",");
-  Serial.print(seleccion);
-  Serial.print(",");
-  Serial.print(seleccionEvento);
-  Serial.print(",");
-  Serial.print(opcionFin);
-  Serial.print(",");
-  Serial.print(puntos);
-  Serial.print(",");
-  Serial.print(nombre);
-  Serial.print(",");
-  Serial.println(posicionNombre);
-}
-
-// ------ RECIBIR ORDENES DE PROCESSING ------
-void leerSerial()
-{
-  while (Serial.available() > 0)
+  if (caminando)
   {
-    char dato = Serial.read();
-
-    if (dato == 'L') // se perdió una vida: parpadean los LEDs mientras se recupera
-    {
-      iniciarEfecto(EFECTO_GOLPE);
-    }
-    else if (dato == 'P') // pausa
-    {
-      if (modo == JUEGO)
-      {
-        modo = PAUSA;
-        inicioPausa = millis();
-        ponerLeds(false);
-      }
-    }
-    else if (dato == 'R') // reanudar: se corren los relojes lo que duró la pausa
-    {
-      if (modo == PAUSA)
-      {
-        unsigned long duracion = millis() - inicioPausa;
-        modo = JUEGO;
-        inicioPartida += duracion; // los puntos no cuentan la pausa
-        tiempoDash += duracion; // la recarga del dash tampoco
-        inicioEfecto += duracion; // ni el parpadeo de recuperación
-        dashAnterior = !digitalRead(pinDash); // si el botón sigue apretado, no hace dash
-      }
-    }
-    else if (dato == 'I') // intro
-    {
-      modo = INTRO;
-    }
-    else if (dato == 'M') // menú
-    {
-      modo = MENU;
-      apagarEfecto();
-      estadoMenuJoystick = 1; // evita que un joystick ya inclinado mueva la selección apenas entra
-    }
-    else if (dato == 'N') // perdió: se escribe el nombre
-    {
-      modo = NOMBRE;
-      iniciarEfecto(EFECTO_DERROTA); // juego de luces al perder
-      strcpy(nombre, "AAA");
-      posicionNombre = 0;
-      esperarCentro = true;
-      caminando = false;
-    }
-    else if (dato == 'F') // derrota: se congela todo y arranca en REINICIAR
-    {
-      modo = FIN;
-      opcionFin = 0;
-      caminando = false;
-    }
-    else if (dato == 'G') // juego: arranca desde el centro y con el dash cargado
-    {
-      modo = JUEGO;
-      apagarEfecto();
-      x = 500;
-      y = 300;
-      direccionMirada = 1;
-      caminando = false;
-      anteriorX = x;
-      anteriorY = y;
-      anteriorDireccion = direccionMirada;
-      puntos = 0;
-      inicioPartida = millis();
-      dashAnterior = true; // no cuenta la pulsación que ya estaba
-      tiempoDash = millis() - ESPERA_DASH;
-    }
+    Serial.print(1);                     // caso donde camina
   }
+  else
+  {
+    Serial.print(0);                     // caso donde no camina
+  }
+  Serial.print(",");
+  Serial.print(dashEvento);              // si hay o no dash
+  Serial.print(",");
+  Serial.print(dashCarga);               // tiempo que se va cargando
+  Serial.print(",");
+  Serial.print((int) anteriorX);         // posicion de la estela del dash X
+  Serial.print(",");
+  Serial.print((int) anteriorY);         // posicion de la estela del dash Y
+  Serial.print(",");
+  Serial.print(anteriorDireccion);       // hacia donde miraba de la estela del dash
+  Serial.print(",");
+  Serial.print(seleccion);               // indica qué personaje está seleccionado actualmente en el menú
+  Serial.print(",");
+  Serial.print(seleccionEvento);         // indica si se presionó o no el boton de seleccion 
+  Serial.print(",");
+  Serial.print(opcionFin);               // manda en cual opcion está el menú del final
+  Serial.print(",");
+  Serial.print(puntos);                  // cuantos puntos lleva acumulados
+  Serial.print(",");
+  Serial.print(nombre);                  // las 3 letras del nombre
+  Serial.print(",");
+  Serial.println(posicionNombre);        // posicion de la letra que puede editar
 }
 
 // ============================== LUCES ==============================
 
-// ------ PRENDER O APAGAR LOS 4 LEDS ------
-void ponerLeds(bool encendido)
+// ------ INICIAR EFECTO ------
+void iniciarEfecto(byte efecto)
 {
-  for (int i = 0; i < N_LEDS; i++)
+  efectoLed = efecto;                // pone efectoLed en el efecto que le llegó
+  inicioEfecto = millis();           // instante donde inició el efecto
+}
+
+// ------ ACTUALIZAR LEDS ------
+void actualizarLeds()
+{
+  unsigned long t = millis() - inicioEfecto;                         // tiempo transcurrido desde que comenzo el efecto
+
+  switch (efectoLed)
   {
-    digitalWrite(pinesLed[i], encendido ? HIGH : LOW);
+    case EFECTO_NINGUNO:                                             // --- sin efecto ---
+      break;
+
+    case EFECTO_GOLPE:                                               // --- efecto golpe ---
+
+      if (t >= TIEMPO_RECUPERACION)
+      {
+        apagarEfecto();                                              // termino la recuperacion (se apagan)
+      }
+      else
+      {
+        if ((t / PERIODO_PARPADEO) % 2 == 0)                         // el resto varia entre 0 y 1 (prende y apaga durante el efecto)
+        {
+          ponerLeds(true);                                           // enciende los leds durante 100ms
+        }
+        else
+        {
+          ponerLeds(false);                                          // apaga los leds durante 100ms
+        }
+      }
+
+      break;
+
+    case EFECTO_DERROTA:                                             // --- efecto derrota ---
+
+      if (t < 3600)                                                  // mientras este dentro de los 3600 ms
+      {
+        const byte recorrido[6] = {0, 1, 2, 3, 2, 1};                // orden en el que se encienden los leds
+
+        byte posicion = recorrido[(t / 100) % 6];                    // (t / 100) calcula cada intervalo de 100 ms y % 6 obtiene una posicion del recorrido
+
+        for (int i = 0; i < N_LEDS; i++)
+        {
+          if (i == posicion)
+          {
+            digitalWrite(pinesLed[i], HIGH);                         // es el LED de la posicion actual (entre 0 y 3), se prende
+          }
+          else
+          {
+            digitalWrite(pinesLed[i], LOW);                          // los demas se apagan
+          }
+        }
+      }
+      else
+      {
+        apagarEfecto();                                              // termino el efecto de derrota (se apagan los leds)
+      }
+
+      break;
   }
 }
 
-// ------ ARRANCAR UN EFECTO ------
-void iniciarEfecto(byte efecto)
+// ------ PRENDER O APAGAR LOS 4 LEDS ------
+void ponerLeds(boolean encendido)
 {
-  efectoLed = efecto;
-  inicioEfecto = millis();
+  for (int i = 0; i < N_LEDS; i++)                // pasa por lo 4 leds
+  {
+    if (encendido)
+    {
+      digitalWrite(pinesLed[i], HIGH);            // prende los 4
+    }
+    else
+    {
+      digitalWrite(pinesLed[i], LOW);             // apaga los 4
+    }
+  }
 }
 
 // ------ CORTAR EL EFECTO Y APAGAR TODO ------
 void apagarEfecto()
 {
   efectoLed = EFECTO_NINGUNO;
-  ponerLeds(false);
-}
-
-// ------ ACTUALIZAR LAS LUCES (se llama en cada vuelta del loop) ------
-void actualizarLeds()
-{
-  if (efectoLed == EFECTO_NINGUNO || modo == PAUSA)
-  {
-    return;
-  }
-
-  unsigned long t = millis() - inicioEfecto;
-
-  if (efectoLed == EFECTO_GOLPE)
-  {
-    if (t >= TIEMPO_RECUPERACION)
-    {
-      apagarEfecto(); // terminó la recuperación: se apagan
-    }
-    else
-    {
-      ponerLeds((t / PERIODO_PARPADEO) % 2 == 0); // los 4 parpadean juntos
-    }
-  }
-  else if (efectoLed == EFECTO_DERROTA)
-  {
-    if (t < 1600)
-    {
-      // un LED que va y viene: 0, 1, 2, 3, 2, 1, 0...
-      const byte recorrido[6] = {0, 1, 2, 3, 2, 1};
-      byte posicion = recorrido[(t / 100) % 6];
-
-      for (int i = 0; i < N_LEDS; i++)
-      {
-        digitalWrite(pinesLed[i], i == posicion ? HIGH : LOW);
-      }
-    }
-    else if (t < 2400)
-    {
-      ponerLeds(((t - 1600) / 100) % 2 == 0); // al final parpadean los 4
-    }
-    else
-    {
-      apagarEfecto();
-    }
-  }
+  ponerLeds(false);                               // apagar leds
 }
