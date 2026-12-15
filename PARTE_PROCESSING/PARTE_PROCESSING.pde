@@ -2,7 +2,7 @@ import processing.serial.Serial;      // para la comunicacion por el puerto
 import java.io.*;                     // para escribir y leer el archivo binario del ranking
 
 // ■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■ VARIABLES ■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■
-PImage personaje, rayos, enrique, donpollo, cuchillo, hueso;      // Declaracion tipo imagen de cada foto 
+PImage personaje, rayos, enrique, donpollo, cuchillo, hueso, bolaQuieta, bolaLanzada, boladefuego;      // Declaracion tipo imagen de cada foto 
 
 // ====================== DATOS QUE LLEGAN DE ARDUINO ========================
 boolean caminando = false;         // si el jugador se está moviendo (para la animación)
@@ -37,10 +37,10 @@ int limiteY = 150;
 int tamCaja = 300; // lado del cuadrado blanco
 
 // ========================= ATAQUES ============================
-int cantidadAtaques = 3;             // cuántos tipos de ataque hay 
-int ataqueActual = -1;               // -1 = descanso, 0 = huesos, 1 = cruz, 2 = cuchillos
+int cantidadAtaques = 4;             // cuántos tipos de ataque hay 
+int ataqueActual = -1;               // -1 = descanso, 0 = huesos, 1 = cruz, 2 = cuchillos, 3 = el de cálculo numérico
 int contador = 0;                    // frames que lleva el ataque actual 
-int pausaAtaques = 25;               // frames de descanso entre un ataque y el siguiente (25 pasadas)
+int pausaAtaques = 20;               // frames de descanso entre un ataque y el siguiente (25 pasadas)
 
 // --- Daño y recuperación ---
 float radioHitbox = 12;              // la caja de colisión del jugador es un cuadrado de 24x24
@@ -74,10 +74,36 @@ int ola = 0;                                // ola actual (va sumando en cada pa
 int ladoOla = 0;                            // de dónde vienen: 0 = arriba, 1 = derecha, 2 = abajo, 3 = izquierda
 int casillas = 9;                           // casillas en total, 7 con cuchillos y 2 libres
 int[] patron = new int[casillas];           // lugar para la cantidad de casillas
-int esperaCuchillos = 35;                   // frames de aviso
+int esperaCuchillos = 25;                   // frames de aviso
 int velCuchillos = 10;                      // píxeles que avanza en cada pasada
 float hitAnchoCuch = 20, hitLargoCuch = 80; // HITBOX
 int largoCuchillo = 84;                     // tamaño del png // sirve para medir la distancia de separacion al cuadro blanco cuando aparecen los cuchillos
+
+// ------ ATAQUE 3: BOLA DE FUEGO -------
+int pasadasInterceptor = 3;              // cantidad de pasadas que hace la bola en un ataque
+int pasadaInterceptor = 0;               // pasada actual
+int esperaInterceptor;                   // frames de aviso antes de lanzarla (entre 0 y 40, se sortea en cada ataque)
+int velocidadInterceptor = 10;           // velocidad de la bola al atacar (píxeles por frame)
+int velocidadBorde = 8;                  // velocidad a la que se desplaza por el borde durante el aviso (píxeles por frame)
+int ladoInterceptor = 0;                 // de dónde sale: 0 = arriba, 1 = derecha, 2 = abajo, 3 = izquierda
+
+float posicionBorde = 0;                 // posición actual de la bola sobre el borde (en X si sale de arriba o abajo, en Y si sale de los costados)
+float posicionObjetivo = 0;              // posición del borde que intenta alcanzar durante el aviso (sale de la predicción)
+float posicionFijada = 0;                // posición definitiva sobre el borde al comenzar el ataque
+
+float avanceInterceptor = 0;             // cuánto avanzó la bola hacia el interior del cuadro
+float hitAnchoInterceptor = 20;          // ancho de la hitbox de la bola
+float hitLargoInterceptor = 80;          // largo de la hitbox de la bola
+int largoInterceptor = 84;               // tamaño visual de la bola (sirve para que salga justo afuera del cuadro)
+
+// --- datos para predecir el movimiento del personaje ---
+float jugadorAnteriorX = 500;            // posición del personaje en el frame anterior
+float jugadorAnteriorY = 300;
+float prediccionX = 500;                 // posición estimada del personaje para cuando llegue la bola
+float prediccionY = 300;
+
+float velocidadJugadorX = 0;             // velocidad estimada del personaje (píxeles por frame, derivada numérica)
+float velocidadJugadorY = 0;
 
 // =========================== INTRO ==============================
 boolean enIntro = true;                                  // true = se está mostrando la presentación
@@ -194,7 +220,7 @@ class Jugador
     }
   }
 
-  // -------- FUNCION MOSTRAR PERSONAJE ----------------
+  // -------- FUNCION MOSTRAR ----------------
   void mostrar() 
   {
     // --- Cálculo de los efectos ---
@@ -231,6 +257,8 @@ void setup()
   donpollo = loadImage("donpollo.png");
   cuchillo = loadImage("cuchillo.png");
   hueso = loadImage("hueso.png");
+  bolaQuieta = loadImage("bolaquieta.png");
+  bolaLanzada = loadImage("bolalanzada.png");
   rayos.resize(1000, 600);                                // escala la imagen de rayos para que quede con la misma medida que la pantalla
 
   jugador = new Jugador();                                // se crea antes de abrir el puerto, porque serialEvent() lo usa
@@ -304,7 +332,7 @@ void draw()
   jugador.mostrar();                                                            // dibujar
   noTint();
 
-  // ---- SI SE QUEDÓ SIN VIDAS: se saca una captura del frame y se congela todo ----
+  // ---- SI SE QUEDÓ SIN VIDAS ----
   if (jugador.vida <= 0)
   {
     puntosFinal = puntos;   // puntos de esta partida (todavía no entra al ranking: falta el nombre)
@@ -707,6 +735,12 @@ void resetearJuego()
   ataqueActual = -1;                        // descanso: el primer ataque arranca después de la pausa
   contador = 0;                             // contador de pasadas
   invulnerableHasta = 0;
+  
+    // --- reiniciar ataque interceptor ---
+    pasadaInterceptor = 0;
+    posicionBorde = 0;
+    posicionFijada = 0;
+    avanceInterceptor = 0;
 }
 
 // ================================= DIBUJOS Y EFECTOS =============================================
@@ -1047,6 +1081,9 @@ void actualizarAtaques()
     case 2:
       actualizarCuchillos();       // actualiza los cuchillos
       break;
+    case 3:
+      actualizarInterceptor();     // actualiza el ataque de cálculo numérico
+      break;
   }
 }
 
@@ -1060,6 +1097,7 @@ void iniciarAtaque()
   // --- cada ataque prepara lo suyo antes de empezar ---
   if (nuevo == 0) iniciarHuesos();
   if (nuevo == 2) iniciarCuchillos();
+  if (nuevo == 3) iniciarIntercepcion();
 }
 
 // ----------------------------- ATAQUE 0: HUESOS ----------------------------------
@@ -1130,7 +1168,7 @@ boolean colisionHueso(float posHorizontal, float posVertical, float ancho, float
   return colisionRect(nuevoX, nuevoY, alto, ancho);                            // pasa los datos de la hitbox de cada hueso (intercambia ancho y alto)
 }
 
-// ------------------------------ ATAQUE 1: CRUZ (+) o (x) --------------------------------
+// ------------------------------ ATAQUE 1: CRUZ (+) --------------------------------
 // ------- 1. ACTUALIZAR CRUZ --------
 void actualizarCruz() 
 {
@@ -1301,6 +1339,283 @@ void actualizarCuchillos()
   }
 }
 
+// ----------------------------- ATAQUE 3: BOLA DE FUEGO ----------------------------------
+// -------- 1. INICIAR INTERCEPCION --------
+void iniciarIntercepcion()
+{
+  esperaInterceptor = int(random(1,50));   // genera un entero entre 1 y 50 para el tiempo de aviso (es random para que sea más inesperado y es el mismo en las 3 pasadas)
+  pasadaInterceptor = 0;                 // empieza en la primera pasada
+  nuevaPasadaInterceptor();              // prepara la primera pasada
+}
+
+// -------- 2. NUEVA PASADA INTERCEPCION ---------
+void nuevaPasadaInterceptor()
+{
+  ladoInterceptor = int(random(4));       // sortea uno de los cuatro lados
+
+  // --- posición inicial de la bola (arranca alineada con el personaje, dentro de los límites del lado) ---
+  if (ladoInterceptor == 0 || ladoInterceptor == 2)
+  {
+    posicionBorde = jugador.x;                                                    // si sale de arriba o abajo se mueve en X
+    posicionBorde = constrain(posicionBorde, limiteX, limiteX + tamCaja);
+  }
+  else
+  {
+    posicionBorde = jugador.y;                                                    // si sale de los costados se mueve en Y
+    posicionBorde = constrain(posicionBorde, limiteY, limiteY + tamCaja);
+  }
+
+  posicionFijada = posicionBorde;         // todavía no se fijó (se actualiza al empezar el ataque)
+  avanceInterceptor = 0;                  // la bola empieza afuera del cuadro
+
+  // --- guardar la posición inicial del jugador (para calcular el primer desplazamiento) ---
+  jugadorAnteriorX = jugador.x;
+  jugadorAnteriorY = jugador.y;
+
+  velocidadJugadorX = 0;                  // sin velocidad estimada al comenzar
+  velocidadJugadorY = 0;
+
+  prediccionX = jugador.x;                // sin movimiento conocido, la predicción es la posición actual
+  prediccionY = jugador.y;
+
+  contador = 0;                           // contador de pasadas de esta bola (frames)
+}
+
+// ------- ACTUALIZAR INTERCEPCION ----------
+void actualizarInterceptor()
+{
+  boolean atacando = (contador > esperaInterceptor);      // false = aviso (se mueve por el borde y predice), true = ya fue lanzada
+
+  // =====================================================
+  // 1. CALCULAR HACIA DÓNDE SE MUEVE EL PERSONAJE (solo durante el aviso)
+  // =====================================================
+
+  if (!atacando)
+  {
+    // Derivada numérica: cuánto se movió el personaje desde el frame anterior (píxeles por frame)
+    velocidadJugadorX = jugador.x - jugadorAnteriorX;
+    velocidadJugadorY = jugador.y - jugadorAnteriorY;
+
+    // Tiempo aproximado que tardaría la bola de fuego en atravesar el cuadrado (en frames)
+    int tiempoImpacto = tamCaja / velocidadInterceptor;
+
+    // Predicción de la posición del jugador (extrapolación lineal: posición + velocidad * tiempo)
+    prediccionX = jugador.x + velocidadJugadorX * tiempoImpacto;
+    prediccionY = jugador.y + velocidadJugadorY * tiempoImpacto;
+
+    // Limita la predicción al interior del cuadrado (el personaje no puede salir de él)
+    prediccionX = constrain(prediccionX, limiteX + radioHitbox, limiteX + tamCaja - radioHitbox);
+    prediccionY = constrain(prediccionY, limiteY + radioHitbox, limiteY + tamCaja - radioHitbox);
+
+    // Guarda la posición actual para calcular el próximo desplazamiento
+    jugadorAnteriorX = jugador.x;
+    jugadorAnteriorY = jugador.y;
+
+    // =====================================================
+    // 2. MOVER LA BOLA POR EL BORDE (hacia la posición prevista)
+    // =====================================================
+
+    // El objetivo es la coordenada prevista que corresponde al lado (X si sale de arriba o abajo, Y si sale de los costados)
+    if (ladoInterceptor == 0 || ladoInterceptor == 2)
+    {
+      posicionObjetivo = prediccionX;
+    }
+    else
+    {
+      posicionObjetivo = prediccionY;
+    }
+
+    // Se acerca al objetivo velocidadBorde píxeles por frame, sin detener el proceso de predicción
+    if (posicionBorde < posicionObjetivo)
+    {
+      posicionBorde = posicionBorde + velocidadBorde;
+     // if (posicionBorde > posicionObjetivo) posicionBorde = posicionObjetivo;     // no se pasa del objetivo
+    }
+    else if (posicionBorde > posicionObjetivo)
+    {
+      posicionBorde = posicionBorde - velocidadBorde;
+     // if (posicionBorde < posicionObjetivo) posicionBorde = posicionObjetivo;     // no se pasa del objetivo
+    }
+
+    // --- limitar el desplazamiento según el lado (no se sale del borde del cuadrado) ---
+    if (ladoInterceptor == 0 || ladoInterceptor == 2)
+    {
+      posicionBorde = constrain(posicionBorde, limiteX, limiteX + tamCaja);
+    }
+    else
+    {
+      posicionBorde = constrain(posicionBorde, limiteY, limiteY + tamCaja);
+    }
+  }
+
+  // =====================================================
+  // 3. FIJAR LA POSICIÓN Y AVANZAR LA BOLA DE FUEGO
+  // =====================================================
+
+  if (atacando)
+  {
+    if (contador == esperaInterceptor + 1)      // primer frame del ataque: se fija la posición y no se corrige más
+    {
+      posicionFijada = posicionBorde;
+      avanceInterceptor = 0;
+    }
+
+    avanceInterceptor = avanceInterceptor + velocidadInterceptor;  // avanza en línea recta hacia el interior (píxeles por frame)
+  }
+
+  // =====================================================
+  // 4. CALCULAR LA POSICIÓN DE LA BOLA DE FUEGO
+  // =====================================================
+
+  float bolaX = 0;                          // coordenada X del centro de la bola
+  float bolaY = 0;                          // coordenada Y del centro de la bola
+  float angulo = 0;                             // se gira según el lado (la imagen original apunta hacia abajo)
+
+  int mitad = largoInterceptor / 2 + 10;        // distancia para que salga justo afuera del cuadro
+
+  switch (ladoInterceptor)
+  {
+    case 0: // ARRIBA: baja
+      if (atacando)                  // en el aviso sigue a la predicción, al atacar queda fija
+      {
+        bolaX = posicionFijada;
+      }
+      else
+      {
+        bolaX = posicionBorde;
+      }
+      bolaY = limiteY - mitad + avanceInterceptor;
+      angulo = 0;
+      break;
+
+    case 1: // DERECHA: va hacia la izquierda
+      bolaX = limiteX + tamCaja + mitad - avanceInterceptor;
+      if (atacando)
+      {
+        bolaY = posicionFijada;
+      }
+      else
+      {
+        bolaY = posicionBorde;
+      }
+      angulo = radians(90);
+      break;
+
+    case 2: // ABAJO: sube
+      if (atacando)
+      {
+        bolaX = posicionFijada;
+      }
+      else
+      {
+        bolaX = posicionBorde;
+      }
+      bolaY = limiteY + tamCaja + mitad - avanceInterceptor;
+      angulo = radians(180);
+      break;
+
+    case 3: // IZQUIERDA: va hacia la derecha
+      bolaX = limiteX - mitad + avanceInterceptor;
+      if (atacando)
+      {
+        bolaY = posicionFijada;
+      }
+      else
+      {
+        bolaY = posicionBorde;
+      }
+      angulo = radians(270);
+      break;
+  }
+
+  // =====================================================
+  // 5. DIBUJAR EL AVISO (solo mientras no ataca)
+  // =====================================================
+
+  if (!atacando)
+  {
+    pushStyle();
+
+      stroke(255, 0, 0);        // linea con bordes rojos
+      strokeWeight(2);          //grosor de los bordes
+      noFill();
+
+      // Línea que indica por dónde va a pasar la bola de fuego
+      if (ladoInterceptor == 0 || ladoInterceptor == 2)
+      {
+        line(posicionBorde, limiteY, posicionBorde, limiteY + tamCaja);    // linea que atraviesa toda la caja verticalmente
+      }
+      else
+      {
+        line(limiteX, posicionBorde, limiteX + tamCaja, posicionBorde);    // linea que atraviesa toda la caja horizontalmente
+      }
+
+      // Línea que representa el desplazamiento previsto del personaje (de su posición actual a la prevista)
+      line(jugador.x, jugador.y, prediccionX, prediccionY);
+      
+      noStroke();
+
+    popStyle();
+  }
+
+  // =====================================================
+  // 6. DIBUJAR LA BOLA DE FUEGO
+  // =====================================================
+
+  if (atacando) boladefuego = bolaLanzada;     // imagen de la bola lanzada
+  else boladefuego = bolaQuieta;               // imagen de la bola quieta durante el aviso
+
+  pushMatrix();
+    translate(bolaX, bolaY);                   // el origen pasa al centro de la bola
+    rotate(angulo);                            // la gira según el lado de donde sale
+    imageMode(CENTER);
+    image(boladefuego, 0, 0);
+    imageMode(CORNER);
+  popMatrix();
+
+  noTint();
+
+  // =====================================================
+  // 7. COMPROBAR COLISIÓN (solo cuando ya fue lanzada)
+  // =====================================================
+
+  if (atacando)
+  {
+    if (ladoInterceptor == 0 || ladoInterceptor == 2)       // bola vertical: alto = largo
+    {
+      if (colisionRect(bolaX - hitAnchoInterceptor / 2, bolaY - hitLargoInterceptor / 2, hitAnchoInterceptor, hitLargoInterceptor))
+      {
+        reducirVida();
+      }
+    }
+    else                                                    // bola horizontal: se intercambian ancho y largo
+    {
+      if (colisionRect(bolaX - hitLargoInterceptor / 2, bolaY - hitAnchoInterceptor / 2, hitLargoInterceptor, hitAnchoInterceptor))
+      {
+        reducirVida();
+      }
+    }
+  }
+
+  // =====================================================
+  // 8. TERMINAR LA PASADA O EL ATAQUE
+  // =====================================================
+
+  if (atacando && avanceInterceptor > tamCaja + 2 * mitad)  // la bola ya atravesó todo el cuadrado
+  {
+    pasadaInterceptor++;
+
+    if (pasadaInterceptor >= pasadasInterceptor)            // hizo todas las pasadas
+    {
+      terminarAtaque();
+    }
+    else                                                    // si no, empieza otra pasada desde un lado nuevo
+    {
+      nuevaPasadaInterceptor();
+    }
+  }
+}
+
 // ------- VER SI HAY COLISION CON UN RECTÁNGULO -------
 // Devuelve true si la hitbox del jugador toca el rectángulo.
 boolean colisionRect(float posHorizontal, float posVertical, float ancho, float alto)
@@ -1334,7 +1649,7 @@ void reducirVida()
   {
     jugador.vida = jugador.vida - 1;                          // resta vida
 
-    // --- avisa a Arduino que se perdio una vida ---
+    // --- avisa a Arduino que se perdio una vida --- 
     puerto.write("V\n");                                     // inicia el efecto en arduino
     invulnerableHasta = millis() + tiempoRecuperacion;       // tiempo hasta que es invulnerable
   }
