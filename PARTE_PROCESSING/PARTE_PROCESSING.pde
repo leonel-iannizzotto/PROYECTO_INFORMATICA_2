@@ -32,7 +32,7 @@ int posY = 5;                     // posicion inicial en y
 int tam = 4;                      // tamaño de corazon
 
 // --- Posicion de dibujo del cuadrado blanco ---
-int limiteX = 350;
+int limiteX = 350; // esquina superior izquierda
 int limiteY = 150;
 int tamCaja = 300; // lado del cuadrado blanco
 
@@ -40,7 +40,7 @@ int tamCaja = 300; // lado del cuadrado blanco
 int cantidadAtaques = 4;             // cuántos tipos de ataque hay 
 int ataqueActual = -1;               // -1 = descanso, 0 = huesos, 1 = cruz, 2 = cuchillos, 3 = el de cálculo numérico
 int contador = 0;                    // frames que lleva el ataque actual 
-int pausaAtaques = 20;               // frames de descanso entre un ataque y el siguiente (25 pasadas)
+int pausaAtaques = 20;               // frames de descanso entre un ataque y el siguiente (20 pasadas)
 
 // --- Daño y recuperación ---
 float radioHitbox = 12;              // la caja de colisión del jugador es un cuadrado de 24x24
@@ -129,9 +129,9 @@ int pausaDialogo = 1500;                                 // espera después de e
 int duracionTransicion = 2500;                           // duración del fundido de entrada y de salida (ms)
 
 // --- Posición de los personajes en la intro ---
-int polloX = 100;
+int polloX = 100; // width
 int ranaX = 450;
-int personajesY = 40;
+int personajesY = 40; // height
 
 // =================== MENÚ DE SELECCIÓN DE PERSONAJE =======================
 boolean enMenu = false;                                                                      // true mientras se muestra el menú
@@ -178,7 +178,6 @@ class NodoRanking                    // cada nodo guarda un nombre, un puntaje y
 NodoRanking ranking = null;                        // primer nodo (es como un puntero pero en java no se puede usar *)
 int totalRanking = 0;                              // cantidad de nodos en la lista
 int maxRanking = 5;                                // se guardan los 5 mejores
-String archivoRanking = "ranking_nombres.bin";     // nombre del archivo binario
 int posicionNueva = 0;                             // lugar que ocupó la partida recién terminada (0 = no entró)
 int puntosFinal = 0;                               // puntos de la partida que se perdió
 int centroFinX = 320;                              // centro de la parte izquierda de la pantalla de derrota
@@ -186,7 +185,7 @@ int centroFinX = 320;                              // centro de la parte izquier
 // ========================== COMUNICACION ARDUINO =========================
 Serial puerto;
 
-                                      // ■■■■■■■■■■■■■■■■■■■■■ CLASE PERSONAJE ■■■■■■■■■■■■■■■■■■■■■
+                                      // ■■■■■■■■■■■■■■■■■■■■■ CLASE JUGADOR ■■■■■■■■■■■■■■■■■■■■■
 // Arduino manda la posición y hacia dónde mira (solo se guarda, se anima y se dibuja)
 class Jugador 
 {
@@ -239,7 +238,7 @@ class Jugador
     popMatrix();                                                    // vuelve a los datos originales
   }
 }
-Jugador jugador;
+Jugador jugador;  // declara la variable jugador de tipo Jugador
 
 // ■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■ SETUP ■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■
 void setup() 
@@ -261,7 +260,7 @@ void setup()
   bolaLanzada = loadImage("bolalanzada.png");
   rayos.resize(1000, 600);                                // escala la imagen de rayos para que quede con la misma medida que la pantalla
 
-  jugador = new Jugador();                                // se crea antes de abrir el puerto, porque serialEvent() lo usa
+  jugador = new Jugador();                                // se crea el OBJETO tipo 'Jugador' antes de abrir el puerto, porque serialEvent() lo usa
 
   cargarRanking();                                        // lee el archivo binario y arma la lista
 
@@ -270,7 +269,7 @@ void setup()
 
   // -------- COMUNICACION SERIAL -------
   printArray(Serial.list());                              // muestra los puertos disponibles
-  puerto = new Serial(this, Serial.list()[1], 115200);    // SELECCIONAR EL PUERTO CORRECTO EN [1] (115200 igual que en Arduino)
+  puerto = new Serial(this, Serial.list()[1], 115200);    // SELECCIONAR EL PUERTO CORRECTO EN [1] (115200 igual que en Arduino) // abre el puerto serie
   puerto.bufferUntil('\n');                               // le dice a Processing que junte los bytes que van llegando y avise recién cuando llegue un \n
 }
 
@@ -387,14 +386,14 @@ void serialEvent(Serial p)                       // se ejecuta automaticamente c
 // --------- CARGAR RANKING (leer archivo y armar lista) ---------
 void cargarRanking()
 {
-  File f = new File(dataPath(archivoRanking));                                  // crea un objeto tipo File y busca el archivo en la carpeta data
+  File f = new File(dataPath("ranking_nombres.bin"));                           // crea un objeto tipo File y busca el archivo en la carpeta data
 
-  if (!f.exists())                                                              // primera vez (todavía no hay archivo)
+  if (!f.exists())                                                              // verifica si el archivo existe (puede estar el caso donde no hay nada que cargar)
   {
     return;
   }
 
-  try                                                                           // como el if (f == NULL) de java, si hay un error para a catch y no cierra el programa
+  try                                                                           // como el if (f == NULL) de java, si hay un error pasa a catch y no cierra el programa
   {
     DataInputStream archivo = new DataInputStream(new FileInputStream(f));      // se crea la variable 'archivo', abre el archivo en modo lectura
 
@@ -403,7 +402,7 @@ void cargarRanking()
       byte[] letras = new byte[3];                                              // crea un arreglo de 3 bytes
       archivo.readFully(letras);                                                // lee el nombre 
       String nom = new String(letras);                                          // convierte los bytes en letras
-      int p = archivo.readInt();                                                // lee los 4 bytes de puntos
+      int p = archivo.readInt();                                                // lee los 4 bytes de puntos 
       
       insertarRanking(nom, p);                                                  // le pasa los datos a la funcion de intertarRanking para que arme la lista                          
     }
@@ -422,14 +421,14 @@ void guardarRanking()
 {
   try
   {
-    DataOutputStream archivo = new DataOutputStream(new FileOutputStream(dataPath(archivoRanking)));
+    DataOutputStream archivo = new DataOutputStream(new FileOutputStream(dataPath("ranking_nombres.bin")));
 
     NodoRanking actual = ranking;
     while (actual != null)
     {
-      archivo.writeBytes(actual.nombre); // 3 bytes (una letra por byte)
+      archivo.writeBytes(actual.nombre); // 3 bytes (un byte por letra)
       archivo.writeInt(actual.puntos);   // 4 bytes
-      actual = actual.siguiente;
+      actual = actual.siguiente;         // PASA AL PRÓXIMO NODO
     }
 
     archivo.close();
@@ -567,7 +566,7 @@ void dibujarIntro()
   boolean hablaPollo = (hablando == 0);                                                // condicion para que sea true si le toca a donpollo, si es falsa es enrique
 
   // --- efecto máquina de escribir ---
-  int letras = constrain(int((ahora - inicioLinea) / msPorLetra), 0, texto.length());  //cantidad de letras que va aumentando (constrain limita entre 3 y la cantidad de letras de esa linea)
+  int letras = constrain(int((ahora - inicioLinea) / msPorLetra), 0, texto.length());  //cantidad de letras que va aumentando (constrain limita entre 0 y la cantidad de letras de esa linea)
   boolean escribiendo = (letras < texto.length());                                     // condicion para que sea true si todavia no termina la frase
 
   // --- Saltito del personaje al hablar ---
